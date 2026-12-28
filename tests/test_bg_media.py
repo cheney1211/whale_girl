@@ -152,3 +152,63 @@ class BackgroundMedia(unittest.TestCase):
                 patch.object(media.bg.time, 'sleep', side_effect=sleeps.append):
             sender.click_screen(105, 207, settle=0.01)
         self.assertEqual(sleeps, [0.1, 0.1])
+
+    def test_button_matches_half_and_full_width_shortcuts_only(self):
+        def btn(name, offscreen=False):
+            return Node(ClassName='mmui::XButton', Name=name, IsOffscreen=offscreen,
+                        BoundingRectangle=Node(left=10, right=30, top=20, bottom=40))
+
+        for name in ('发语音', '发语音 (Ctrl+Alt)', '发语音 ( 按住 Alt + Ctrl )',
+                     '发语音（按住 Ctrl+Alt）', '发语音(Ctrl+Alt)'):
+            with self.subTest(name=name):
+                info = {'nodes': [btn('发语音助手'), btn(name)]}
+                self.assertEqual(media.button(info, '发语音'), (20, 30))
+
+        with self.assertRaises(ValueError):
+            media.button({'nodes': [btn('发语音助手')]}, '发语音')
+
+    def test_navigate_materializes_tree_when_nodes_are_sparse(self):
+        sender = Mock(hwnd=42)
+        sparse = {'nodes': [Node()], 'edit': None, 'value': ''}
+        ready = {'nodes': [Node() for _ in range(media.bg.MIN_NODES)],
+                 'edit': Node(Name='文件传输助手长按鼠标 语音输入'), 'value': ''}
+        with patch.object(media, 'check_window'), \
+                patch.object(media.bg, 'read_ui', side_effect=[sparse, ready]), \
+                patch.object(media.bg, '_ensure_tree', return_value=ready) as ensure, \
+                patch.object(media.bg, 'open_chat', return_value=True):
+            result = media.navigate(sender, ['文件传输助手'])
+        ensure.assert_called_once_with(42, unhide=False, wake=False)
+        self.assertEqual(media.exact_chat(result), '文件传输助手')
+
+    def test_record_retries_panel_appearance_and_throttles_full_uia_checks(self):
+        sender = Mock(hwnd=42)
+        buttons = ((31, 30), (331, 30))
+        clock = [0.0]
+        record_calls = [0]
+
+        def fake_record_state(_sender, _chat, cleanup=False):
+            record_calls[0] += 1
+            if record_calls[0] == 1:
+                raise ValueError('not enough values to unpack')
+            return buttons
+
+        checks_done = []
+
+        def fake_play(check):
+            for step in (0.05, 0.1, 0.2, 0.5, 0.6):
+                clock[0] = step
+                check()
+                checks_done.append(step)
+
+        with patch.object(media, 'record_state', side_effect=fake_record_state), \
+                patch.object(media, 'check_window') as check_win, \
+                patch.object(media.time, 'monotonic', side_effect=lambda: clock[0]), \
+                patch.object(media.time, 'sleep'):
+            media.record(sender, '文件传输助手', (22, 33), fake_play, lambda: False)
+
+        # 1 次未渲染 + 1 次重试拿到 buttons + 1 次起播前 force + 1 次 0.5s 节流到期 + 1 次提交前 force
+        self.assertEqual(record_calls[0], 5)
+        self.assertEqual(len(checks_done), 5)
+        # 1 次重试 + 4 次节流（0.05, 0.1, 0.2, 0.6）轻量校验窗口状态。
+        self.assertEqual(check_win.call_count, 5)
+        self.assertEqual([call.args for call in sender.click_screen.call_args_list], [(22, 33), (331, 30)])

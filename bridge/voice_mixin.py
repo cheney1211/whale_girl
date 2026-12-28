@@ -16,15 +16,40 @@ def _background_target(hwnd, keys, *, strict=False):
         return None
     import bg_media
     bg = bg_media.bg
+    allow_fallback = bool(G.BG_SEND.get('fallback', True)) and not strict
     if bg.user32.GetForegroundWindow() == hwnd:
-        return None if G.BG_SEND.get('fallback', True) and not strict else ''
+        return None if allow_fallback else ''
     if (bg._running_wechat_version(hwnd) or ()) < (4, 2):
-        return None if G.BG_SEND.get('fallback', True) else ''
-    with bg_media.session(hwnd, G.BG_SEND.get('unhide', True)) as sender:
-        info = bg_media.navigate(sender, keys)
-        bg_media.button(info, '发语音')
-        return {'Chat': bg_media.exact_chat(info), 'Background': True, 'Pid': info['ctrl'].ProcessId,
-                'Foreground': sender.original_fg, 'Unhide': G.BG_SEND.get('unhide', True)}
+        return None if allow_fallback else ''
+    try:
+        bg.configure(G.BG_SEND, state_file=G.os.path.join(G.ROOT, 'data', 'wechat-encoding.json'))
+    except Exception:
+        pass
+    unhide = bool(G.BG_SEND.get('unhide', True))
+    try:
+        with bg_media.session(hwnd, unhide) as sender:
+            info = bg_media.navigate(sender, keys)
+            bg_media.button(info, '发语音')
+            return {
+                'Chat': bg_media.exact_chat(info),
+                'Background': True,
+                'Pid': info['ctrl'].ProcessId,
+                'Foreground': sender.original_fg,
+                'Unhide': unhide,
+                'Timing': dict(bg.TIMING),
+            }
+    except Exception as exc:
+        detail = str(exc)
+        # 草稿冲突或会话校验失败绝不回退前台，避免覆盖用户草稿或发错会话。
+        if '已有草稿' in detail or '目标或草稿校验失败' in detail:
+            G.log('[voice] stage=prepare_background result=blocked type=%s reason=draft_or_target'
+                  % type(exc).__name__)
+            return ''
+        if allow_fallback:
+            G.log('[voice] stage=prepare_background result=fallback type=%s' % type(exc).__name__)
+            return None
+        G.log('[voice] stage=prepare_background result=failed type=%s' % type(exc).__name__)
+        return ''
 
 
 class VoiceMixin:
@@ -50,7 +75,7 @@ class VoiceMixin:
             if (not self.group_is_alive(username) or not self.sticker_quarantine_allows(username, who) or (not self.account_send_allowed('自动语音发送前'))) or int(self.ACCOUNT.get('hwnd') or 0) != hwnd:
                 return ''
             with self.gui_lock:
-                target = _background_target(hwnd, self.aliases_for(username, who), strict=True)
+                target = _background_target(hwnd, self.aliases_for(username, who))
                 if target is not None:
                     return target
                 if self.gui is None:

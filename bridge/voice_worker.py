@@ -168,8 +168,6 @@ def run(root: str, path_text: str) -> int:
             raise RuntimeError("自动语音未启用")
         stage = "虚拟声卡"
         settings["Device"] = voice_media.require_device(settings.get("Device", ""))
-        stage = "录音快捷键"
-        keys, _labels = voice_media.parse_shortcut(settings["RecordingHotkey"])
         stage = "语音合成"
         if str(job.get("Mode") or "tts").lower() == "cover":
             _verify_cover(audio, str(job.get("Sha256") or ""), int(job.get("Size") or 0))
@@ -203,6 +201,53 @@ def run(root: str, path_text: str) -> int:
         if cancelled():
             raise RuntimeError("语音发送已取消或实验开关已关闭")
         hwnd = int(job.get("Hwnd") or 0)
+        if target.get("Background") is True:
+            import bg_media
+
+            if isinstance(target.get("Timing"), dict):
+                bg_media.bg.configure({"timing": target["Timing"]})
+
+            def play(check):
+                nonlocal stage
+                stage = "声卡播放"
+                voice_media.play_audio(str(audio), settings["Device"], check, cancelled)
+
+            stage = "后台窗口校验"
+            with bg_media.session(hwnd, bool(target.get("Unhide", True))) as sender:
+                info = bg_media.bg.read_ui(hwnd)
+                if len(info["nodes"]) < bg_media.bg.MIN_NODES:
+                    info = bg_media.bg._ensure_tree(hwnd, unhide=False, wake=False)
+                expected_pid = int(target.get("Pid") or 0)
+                expected_chat = str(target.get("Chat") or "")
+                actual_pid = getattr(info.get("ctrl"), "ProcessId", 0)
+                if ((expected_pid and actual_pid != expected_pid)
+                        or not expected_chat
+                        or bg_media.exact_chat(info) != expected_chat
+                        or not bg_media.bg._is_blank(info["value"])
+                        or cancelled()):
+                    raise RuntimeError("后台语音目标或窗口已变更")
+                stage = "后台录音按钮"
+                start = bg_media.button(info, "发语音")
+                bg_media.check_window(sender)
+                if cancelled():
+                    raise RuntimeError("语音发送已取消")
+                stage = "后台录音发送"
+                recording = True
+                bg_media.record(sender, expected_chat, start, play, cancelled)
+                # 等待微信消费鼠标抬起事件，避免退出上下文立即最小化导致丢消息。
+                time.sleep(0.4)
+            _write_result(
+                Path(str(path) + ".result"),
+                {
+                    "Status": "sent_unconfirmed",
+                    "RequestMs": metrics.get("RequestMs"),
+                    "HeadersMs": metrics.get("HeadersMs"),
+                    "HttpStatus": metrics.get("HttpStatus"),
+                },
+            )
+            return 0
+        stage = "录音快捷键"
+        keys, _labels = voice_media.parse_shortcut(settings["RecordingHotkey"])
         user32.ShowWindow(hwnd, 9)
         user32.SetForegroundWindow(hwnd)
         time.sleep(0.2)
