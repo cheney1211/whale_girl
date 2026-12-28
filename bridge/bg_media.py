@@ -145,8 +145,11 @@ def center(node):
 
 
 def button(info, label):
+    import re
+    pattern = re.compile(r'^' + re.escape(label) + r'(?:\s*[(\uff08].*)?$')
     control, = [n for n in info['nodes'] if n.ClassName == 'mmui::XButton'
-                and (n.Name == label or n.Name.startswith(label+' (')) and not n.IsOffscreen]
+                and pattern.match(str(getattr(n, 'Name', '') or '').strip())
+                and not n.IsOffscreen]
     return center(control)
 
 
@@ -188,16 +191,34 @@ def record(sender, chat, start, play, cancelled):
     try:
         sender.click_screen(*start)
         time.sleep(.5)
-        buttons = record_state(sender, chat)
+        buttons = None
+        for attempt in range(7):
+            try:
+                buttons = record_state(sender, chat)
+                break
+            except ValueError as exc:
+                if '录音目标发生变化' in str(exc) or attempt >= 6 or cancelled():
+                    raise
+                check_window(sender)
+                time.sleep(.15)
 
-        def check():
-            if cancelled() or record_state(sender, chat) != buttons:
+        last_full_check = [time.monotonic()]
+
+        def check(force=False):
+            if cancelled():
                 raise RuntimeError('录音取消或控件变化')
+            now = time.monotonic()
+            if force or now - last_full_check[0] >= 0.4:
+                if record_state(sender, chat) != buttons:
+                    raise RuntimeError('录音取消或控件变化')
+                last_full_check[0] = now
+            else:
+                check_window(sender)
 
-        check()
+        check(force=True)
         play(check)
         time.sleep(.35)
-        check()
+        check(force=True)
         committed = True
         sender.click_screen(*buttons[1])
     finally:
@@ -240,11 +261,18 @@ def session(hwnd, unhide=True):
 def navigate(sender, aliases):
     check_window(sender)
     info = bg.read_ui(sender.hwnd)
+    if len(info['nodes']) < bg.MIN_NODES:
+        info = bg._ensure_tree(sender.hwnd, unhide=False, wake=False)
+        check_window(sender)
+        if len(info['nodes']) < bg.MIN_NODES:
+            raise ValueError('控件树未就绪')
     if info['edit'] and not bg._is_blank(info['value']):
         raise ValueError('已有草稿')
     if not bg.open_chat(sender, aliases):
         raise ValueError('会话切换失败')
     info = bg.read_ui(sender.hwnd)
+    if info['edit'] is None and len(info['nodes']) < bg.MIN_NODES:
+        info = bg._ensure_tree(sender.hwnd, unhide=False, wake=False)
     check_window(sender)
     if not exact_chat(info) or exact_chat(info) not in aliases or not bg._is_blank(info['value']):
         raise ValueError('目标或草稿校验失败')
