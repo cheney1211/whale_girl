@@ -1,11 +1,51 @@
 """Windows 微信后台媒体操作。只对已绑定的窗口发消息。"""
 from contextlib import contextmanager
+import ctypes
 import time
 
 try:
     import bg_sender as bg
 except ImportError:
     from . import bg_sender as bg
+
+
+class PreSubmitError(ValueError):
+    """尚未向文件选择框提交确认（且已尝试关闭弹窗）的失败。"""
+    before_submit = True
+
+
+class BackgroundGUI:
+    """后台发送专用的轻量窗口句柄壳，不暴露按键或剪贴板能力。"""
+
+    def __init__(self, hwnd):
+        self.main_hwnd = int(hwnd)
+
+
+class BackgroundUIA:
+    """基于 bg_sender.read_ui（FindAll）的只读 UIA 适配，避免触发窗口激活。"""
+
+    def __init__(self, hwnd, initial_info=None, ttl=0.05):
+        self.hwnd = int(hwnd)
+        self._ttl = max(0.0, float(ttl))
+        self._last_info = initial_info if isinstance(initial_info, dict) else None
+        self._last_at = time.monotonic() if self._last_info is not None else 0.0
+        self._win = self._last_info.get('ctrl') if self._last_info else None
+
+    def current_chat(self):
+        info = bg.read_ui(self.hwnd)
+        self._last_info = info if isinstance(info, dict) else {}
+        self._last_at = time.monotonic()
+        self._win = self._last_info.get('ctrl')
+        return exact_chat(self._last_info) or None
+
+    def _chat_input(self):
+        now = time.monotonic()
+        if self._last_info is None or (now - self._last_at) > self._ttl:
+            info = bg.read_ui(self.hwnd)
+            self._last_info = info if isinstance(info, dict) else {}
+            self._last_at = now
+            self._win = self._last_info.get('ctrl')
+        return self._last_info.get('edit')
 
 
 def tray_icon(nodes):
@@ -232,9 +272,15 @@ def record(sender, chat, start, play, cancelled):
 
 def check_window(sender):
     u = bg.user32
-    if (sender.watch.changed or not u.IsWindowVisible(sender.hwnd) or u.IsIconic(sender.hwnd)
-            or u.GetForegroundWindow() == sender.hwnd):
-        raise ValueError('后台窗口状态发生变化')
+    changed = bool(sender.watch.changed)
+    visible = bool(u.IsWindowVisible(sender.hwnd))
+    iconic = bool(u.IsIconic(sender.hwnd))
+    fg_self = bool(u.GetForegroundWindow() == sender.hwnd)
+    if changed or not visible or iconic or fg_self:
+        raise ValueError(
+            '后台窗口状态发生变化(changed=%s,visible=%s,iconic=%s,fg=%s)'
+            % (changed, visible, iconic, fg_self)
+        )
 
 
 @contextmanager
@@ -245,9 +291,13 @@ def session(hwnd, unhide=True):
         sender.original_fg = u.GetForegroundWindow()
         if sender.original_fg == hwnd:
             raise ValueError('需要后台窗口')
-        if not u.IsWindowVisible(hwnd) and not (unhide and restore_tray(hwnd)):
-            raise ValueError('无法从托盘恢复')
-        if u.IsIconic(hwnd):
+        tray_restored = False
+        if not u.IsWindowVisible(hwnd):
+            if not (unhide and restore_tray(hwnd)):
+                raise ValueError('无法从托盘恢复')
+            tray_restored = True
+        if tray_restored:
+            # 托盘唤醒的窗口本身不在任务栏，结束后保持后台显示即可；普通最小化窗口需恢复最小化。
             watch.minimize_on_exit = False
         sender.watch = watch
         watch.start()
@@ -274,11 +324,209 @@ def navigate(sender, aliases):
     if info['edit'] is None and len(info['nodes']) < bg.MIN_NODES:
         info = bg._ensure_tree(sender.hwnd, unhide=False, wake=False)
     check_window(sender)
-    if not exact_chat(info) or exact_chat(info) not in aliases or not bg._is_blank(info['value']):
-        raise ValueError('目标或草稿校验失败')
+    chat = exact_chat(info)
+    if info['edit'] is None or not chat:
+        raise ValueError('输入框或会话名不可读')
+    if not bg._is_blank(info['value']):
+        raise ValueError('已有草稿')
+    if chat not in aliases:
+        raise ValueError('目标会话校验失败')
     return info
 
-def choose_image(sender, path, verify):
+
+_PICKER_TITLES = ('选择文件', '打开', '選擇檔案', '開啟', 'Select File', 'Open')
+_PASTE_MENU_LABELS = ('粘贴', '粘貼', 'Paste')
+_CF_HDROP = 15
+_GMEM_MOVEABLE_ZEROINIT = 0x0042
+
+
+def _copy_file_to_clipboard(path):
+    """写入单个文件路径到剪贴板（CF_HDROP），避免依赖 wechatauto.guia。"""
+    import os
+    full = os.path.abspath(str(path))
+
+    class _DROPFILES(ctypes.Structure):
+        _fields_ = [
+            ('pFiles', ctypes.c_uint),
+            ('pt_x', ctypes.c_long),
+            ('pt_y', ctypes.c_long),
+            ('fNC', ctypes.c_int),
+            ('fWide', ctypes.c_int),
+        ]
+
+    u32 = ctypes.windll.user32
+    k32 = ctypes.windll.kernel32
+    u32.OpenClipboard.argtypes = [ctypes.c_void_p]
+    u32.SetClipboardData.argtypes = [ctypes.c_uint, ctypes.c_void_p]
+    k32.GlobalAlloc.restype = ctypes.c_void_p
+    k32.GlobalAlloc.argtypes = [ctypes.c_uint, ctypes.c_size_t]
+    k32.GlobalLock.restype = ctypes.c_void_p
+    k32.GlobalLock.argtypes = [ctypes.c_void_p]
+    k32.GlobalUnlock.argtypes = [ctypes.c_void_p]
+    k32.GlobalFree.argtypes = [ctypes.c_void_p]
+    if not u32.OpenClipboard(None):
+        return False
+    handle = None
+    try:
+        u32.EmptyClipboard()
+        df = _DROPFILES()
+        df.pFiles = ctypes.sizeof(_DROPFILES)
+        df.fWide = 1
+        raw = (ctypes.string_at(ctypes.byref(df), ctypes.sizeof(_DROPFILES))
+               + (full + '\0').encode('utf-16-le') + b'\0\0')
+        handle = k32.GlobalAlloc(_GMEM_MOVEABLE_ZEROINIT, len(raw))
+        if not handle:
+            return False
+        dst = k32.GlobalLock(handle)
+        if not dst:
+            return False
+        try:
+            ctypes.memmove(dst, raw, len(raw))
+        finally:
+            k32.GlobalUnlock(handle)
+        if not u32.SetClipboardData(_CF_HDROP, handle):
+            return False
+        handle = None  # 成功后内存所有权交给系统剪贴板
+        return True
+    finally:
+        if handle:
+            k32.GlobalFree(handle)
+        u32.CloseClipboard()
+
+
+def _clipboard_matches_file(path):
+    """回读剪贴板确认 CF_HDROP 只包含目标单个文件。"""
+    import os
+    import win32clipboard
+    target = os.path.normcase(os.path.abspath(str(path)))
+    win32clipboard.OpenClipboard()
+    try:
+        files = win32clipboard.GetClipboardData(_CF_HDROP)
+        return (len(files) == 1
+                and os.path.normcase(os.path.abspath(files[0])) == target)
+    except Exception:
+        return False
+    finally:
+        win32clipboard.CloseClipboard()
+
+
+def _paste_image_via_context_menu(sender, path, verify):
+    """微信 4.2+ 后台右键输入框 → Qt 浮层菜单「粘贴」，全程不弹系统文件框、不抢前台。"""
+    import win32gui as gui
+    from ctypes import wintypes
+    from win32process import GetWindowThreadProcessId as owner
+
+    hwnd = sender.hwnd
+    pid = owner(hwnd)[1]
+    menu_windows = []
+    submitted = False
+
+    def list_popups():
+        hits = []
+
+        def collect(h, _):
+            if (h != hwnd and gui.IsWindowVisible(h)
+                    and owner(h)[1] == pid
+                    and gui.GetClassName(h).endswith('QWindowToolSaveBits')):
+                hits.append(h)
+
+        gui.EnumWindows(collect, None)
+        return hits
+
+    def close_menus(handles):
+        for h in handles:
+            try:
+                if gui.IsWindow(h) and owner(h)[1] == pid:
+                    gui.PostMessage(h, 0x0010, 0, 0)
+            except Exception:
+                pass
+
+    try:
+        bg.ensure_dpi_aware()
+        info = verify()
+        check_window(sender)
+        edit = info.get('edit')
+        if edit is None:
+            raise PreSubmitError('未找到聊天输入框')
+        rect = edit.BoundingRectangle
+        if rect.right <= rect.left or rect.bottom <= rect.top:
+            raise PreSubmitError('聊天输入框矩形无效')
+        sx, sy = (rect.left + rect.right) // 2, (rect.top + rect.bottom) // 2
+        if not bg._click_point_on_window(hwnd, (sx, sy)):
+            raise PreSubmitError('聊天输入框中心不在窗口范围内')
+
+        existing = set(list_popups())
+        if not _copy_file_to_clipboard(path) or not _clipboard_matches_file(path):
+            raise PreSubmitError('无法写入或校验附件剪贴板')
+
+        verify()
+        check_window(sender)
+        pt = wintypes.POINT(int(sx), int(sy))
+        if not bg.DPI_AWARE:
+            try:
+                bg.user32.PhysicalToLogicalPointForPerMonitorDPI(hwnd, ctypes.byref(pt))
+            except Exception:
+                pass
+        if not bg.user32.ScreenToClient(hwnd, ctypes.byref(pt)):
+            raise PreSubmitError('输入框坐标转换失败')
+        lp = sender._lparam(pt.x, pt.y)
+        sender._post(bg.WM_SETFOCUS, 0, 0)
+        time.sleep(max(0.05, float(bg.TIMING.get('focusGap', 0.10))))
+        sender._post(bg.WM_MOUSEMOVE, 0, lp)
+        sender._post(0x0204, 2, lp)  # WM_RBUTTONDOWN (MK_RBUTTON)
+        time.sleep(max(0.10, float(bg.TIMING.get('clickSettle', 0.10))))
+        sender._post(0x0205, 0, lp)  # WM_RBUTTONUP
+
+        chosen = None
+        for _ in range(20):
+            time.sleep(0.05)
+            check_window(sender)
+            fresh = [h for h in list_popups() if h not in existing]
+            menu_windows = fresh
+            candidates = []
+            for h in fresh:
+                try:
+                    root = bg._uia().ControlFromHandle(h)
+                    for node in bg._descendants(root):
+                        if (getattr(node, 'ClassName', '') == 'mmui::XMenuView'
+                                and str(getattr(node, 'Name', '') or '').strip() in _PASTE_MENU_LABELS
+                                and not getattr(node, 'IsOffscreen', False)
+                                and getattr(node, 'IsEnabled', True) is not False):
+                            candidates.append((h, center(node)))
+                except Exception:
+                    continue
+            if len(candidates) == 1:
+                chosen = candidates[0]
+                break
+            if len(candidates) > 1:
+                raise PreSubmitError('检测到多个粘贴菜单项')
+
+        if chosen is None:
+            raise PreSubmitError('未检测到唯一粘贴菜单项')
+        menu_h, paste_xy = chosen
+        verify()
+        check_window(sender)
+        if not _clipboard_matches_file(path):
+            raise PreSubmitError('点击粘贴前剪贴板发生变化')
+        if (not gui.IsWindow(menu_h) or not gui.IsWindowVisible(menu_h)
+                or owner(menu_h)[1] != pid):
+            raise PreSubmitError('粘贴菜单窗口已变化')
+        bg.WeChatSender(menu_h).click_screen(*paste_xy)
+        submitted = True
+    except PreSubmitError:
+        raise
+    except Exception as exc:
+        raise PreSubmitError('右键菜单粘贴提交前失败: %s(%s)' % (type(exc).__name__, exc)) from exc
+    finally:
+        if not submitted:
+            close_menus(menu_windows)
+        try:
+            sender._post(bg.WM_KILLFOCUS, 0, 0)
+        except Exception:
+            pass
+
+
+def _choose_image_via_file_dialog(sender, path, verify):
     import win32gui as gui
     from win32process import GetWindowThreadProcessId as owner
     hwnd = sender.hwnd
@@ -290,62 +538,132 @@ def choose_image(sender, path, verify):
         def collect(h, _):
             if (gui.IsWindowVisible(h) and gui.GetClassName(h) == '#32770'
                     and gui.GetWindow(h, 4) == hwnd and owner(h)[1] == pid
-                    and gui.GetWindowText(h) == '选择文件'):
+                    and gui.GetWindowText(h) in _PICKER_TITLES):
                 hits.append(h)
 
         gui.EnumWindows(collect, None)
         return hits
 
+    def close_open_dialogs():
+        try:
+            for handle in dialogs():
+                gui.PostMessage(handle, 16, 0, 0)
+        except Exception:
+            pass
+
     if dialogs():
-        raise ValueError('已有文件选择窗口')
-    info = verify()
-    check_window(sender)
-    sender.click_screen(*button(info, '发送文件'))
-    for _ in range(30):
-        time.sleep(.05)
-        hits = dialogs()
-        if hits:
-            break
-    dialog, = hits
+        raise PreSubmitError('已有文件选择窗口')
+    try:
+        info = verify()
+        check_window(sender)
+        try:
+            target_xy = button(info, '发送文件')
+        except Exception as exc:
+            raise PreSubmitError('未找到发送文件按钮') from exc
+        sender.click_screen(*target_xy)
+        hits = []
+        for _ in range(50):
+            time.sleep(.05)
+            check_window(sender)
+            hits = dialogs()
+            if hits:
+                break
+        if len(hits) != 1:
+            raise PreSubmitError('未检测到唯一文件选择窗口')
+        dialog = hits[0]
+    except PreSubmitError:
+        close_open_dialogs()
+        raise
+    except Exception as exc:
+        close_open_dialogs()
+        raise PreSubmitError('文件选择打开前失败: %s(%s)' % (type(exc).__name__, exc)) from exc
     submitted = False
     try:
+        def find_edit():
+            edits = []
+
+            def collect(h, _):
+                if gui.GetClassName(h) == 'Edit' and gui.IsWindowVisible(h):
+                    edits.append(h)
+
+            gui.EnumChildWindows(dialog, collect, None)
+            if len(edits) > 1:
+                combo_edits = [h for h in edits if gui.GetClassName(gui.GetParent(h)) == 'ComboBox']
+                if combo_edits:
+                    edits = combo_edits
+            return edits
+
         edits = []
-
-        def collect(h, _):
-            if gui.GetClassName(h) == 'Edit' and gui.IsWindowVisible(h):
-                edits.append(h)
-
-        gui.EnumChildWindows(dialog, collect, None)
-        edit, = edits
+        for _ in range(20):
+            check_window(sender)
+            if dialogs() != [dialog]:
+                raise PreSubmitError('文件选择窗口发生变化')
+            edits = find_edit()
+            if len(edits) == 1:
+                break
+            time.sleep(.05)
+        if len(edits) != 1:
+            raise PreSubmitError('无法定位文件选择器的路径输入框')
+        edit = edits[0]
         # 跨进程 GetWindowText 无法读取 Edit 的内容。
         from ctypes import wintypes
         send = bg.user32.SendMessageTimeoutW
+
         def message(msg, count, data):
             result = ctypes.c_size_t()
-            if not send(wintypes.HWND(edit), msg, count, data, 2, 500, ctypes.byref(result)):
-                raise TimeoutError('文件选择窗口未响应')
+            if not send(wintypes.HWND(edit), wintypes.UINT(msg), wintypes.WPARAM(count),
+                        data, wintypes.UINT(2), wintypes.UINT(500), ctypes.byref(result)):
+                raise PreSubmitError('文件选择窗口未响应')
             return result.value
 
-        buf = ctypes.create_unicode_buffer(len(path)+2)
+        buf = ctypes.create_unicode_buffer(len(path) + 2)
         if message(13, len(buf), buf) or not message(12, 0, ctypes.c_wchar_p(path)):
-            raise ValueError('文件名输入框不为空或不可写')
+            raise PreSubmitError('文件名输入框不为空或不可写')
         verify()
         check_window(sender)
         if (dialogs() != [dialog] or not gui.IsChild(dialog, edit)
                 or not message(13, len(buf), buf) or buf.value != path):
-            raise ValueError('附件路径回读不符')
-        gui.PostMessage(dialog, 273, 1, gui.GetDlgItem(dialog, 1))
+            raise PreSubmitError('附件路径回读不符')
+        ok_btn = gui.GetDlgItem(dialog, 1)
+        if not ok_btn:
+            raise PreSubmitError('文件选择窗口缺少确定按钮')
+        gui.PostMessage(dialog, 273, 1, ok_btn)
         submitted = True
+    except PreSubmitError:
+        raise
+    except Exception as exc:
+        raise PreSubmitError('文件选择提交前失败: %s' % (exc,)) from exc
     finally:
         if not submitted and dialogs() == [dialog]:
             gui.PostMessage(dialog, 16, 0, 0)
 
 
+def choose_image(sender, path, verify):
+    """优先使用后台右键菜单「粘贴」（零抢前台、不弹系统框）；仅在提交前失败时回退文件选择框。"""
+    try:
+        _paste_image_via_context_menu(sender, path, verify)
+    except PreSubmitError:
+        _choose_image_via_file_dialog(sender, path, verify)
+
+
 def submit_image(sender, chat):
     info = bg.read_ui(sender.hwnd)
-    if exact_chat(info) != chat or str(info['value']).strip() != '\ufffc' or not info['send_xy']:
+    send_btn = info.get('send_button')
+    if send_btn is not None and getattr(send_btn, 'IsEnabled', True) is False:
+        wait_sec = max(0.05, float(bg.TIMING.get('sendEnabled', 0.35)))
+        deadline = time.monotonic() + wait_sec
+        while time.monotonic() < deadline:
+            check_window(sender)
+            time.sleep(.05)
+            info = bg.read_ui(sender.hwnd)
+            send_btn = info.get('send_button')
+            if send_btn is None or getattr(send_btn, 'IsEnabled', True) is not False:
+                break
+    if (exact_chat(info) != chat or str(info['value']).strip() != '\ufffc'
+            or not info['send_xy']
+            or (send_btn is not None and getattr(send_btn, 'IsEnabled', True) is False)):
         raise ValueError('附件或目标已变化')
     check_window(sender)
     sender.click_screen(*info['send_xy'])
     # PostMessage 返回时微信尚未消费抬起事件，不能立即最小化。
-    time.sleep(.4)
+    time.sleep(max(0.4, float(bg.TIMING.get('afterClick', 0.4))))
