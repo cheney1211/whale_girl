@@ -506,7 +506,230 @@ class StickerBackgroundTest(unittest.TestCase):
         self.assertIsNotNone(gui._uia)
         self.assertTrue(gui._uia_tried)
         self.assertEqual(gui._uia_check_ts, 123.0)
-        gui._get_uia.assert_called_once()
+        self.assertEqual(gui._get_uia.call_count, 1)
+
+    def test_poll_attachment_reports_sanitized_guard_break_reason(self):
+        desktop = FakeDesktop(in_foreground=False)
+        db = FakeDB()
+        sender = SimpleNamespace(hwnd=100)
+        control = SimpleNamespace(
+            ControlTypeName='EditControl',
+            AutomationId='root.chat_input_field',
+            Name='Peer',
+        )
+        uia = SimpleNamespace(
+            hwnd=100,
+            _win=SimpleNamespace(NativeWindowHandle=100),
+            current_chat=lambda: 'Peer',
+            _chat_input=lambda: control,
+        )
+        gui = bg_media.BackgroundGUI(100)
+        bg_info = _make_bg_info('Peer', value='')
+        calls = [0]
+
+        def check_win(_s, **_k):
+            calls[0] += 1
+            if calls[0] >= 4:
+                raise ValueError('后台窗口状态发生变化(changed=True,visible=True,iconic=False,fg=True)')
+
+        with patch.object(bg_media, 'check_window', side_effect=check_win), \
+                patch.object(bg_media.bg, 'read_ui', return_value=bg_info), \
+                patch.object(bg_media, 'choose_image', side_effect=lambda s, p, v: v()):
+            outcome = transport.guarded_send(
+                gui, uia, 100, frozenset({'Peer'}), self.path, self.root, db, 'peer',
+                gate=lambda: True, account_valid=lambda: True, activity_allowed=lambda: True,
+                desktop=desktop, image_check=lambda *_: None, sleep=lambda _d: None,
+                confirm_timeout=0, sender=sender,
+            )
+
+        self.assertEqual(outcome['status'], 'unconfirmed')
+        self.assertIn('guard=background window changed', outcome['error'])
+        self.assertNotIn('Peer', outcome['error'])
+        self.assertNotIn(self.path, outcome['error'])
+
+    def test_poll_attachment_reports_empty_or_unreadable_input_on_timeout(self):
+        for val, expected in (('', 'input=empty'), (None, 'input=unreadable')):
+            with self.subTest(expected=expected):
+                desktop = FakeDesktop(in_foreground=False)
+                desktop.input_value = val
+                db = FakeDB()
+                sender = SimpleNamespace(hwnd=100)
+                control = SimpleNamespace(
+                    ControlTypeName='EditControl',
+                    AutomationId='root.chat_input_field',
+                    Name='Peer',
+                )
+                uia = SimpleNamespace(
+                    hwnd=100,
+                    _win=SimpleNamespace(NativeWindowHandle=100),
+                    current_chat=lambda: 'Peer',
+                    _chat_input=lambda: control,
+                )
+                gui = bg_media.BackgroundGUI(100)
+                bg_info = _make_bg_info('Peer', value='')
+                checks = [0]
+
+                def val_fn(_ctrl):
+                    checks[0] += 1
+                    return '' if checks[0] == 1 else val
+
+                desktop.value = val_fn
+                with patch.object(bg_media, 'check_window'), \
+                        patch.object(bg_media.bg, 'read_ui', return_value=bg_info), \
+                        patch.object(bg_media, 'choose_image', side_effect=lambda s, p, v: v()):
+                    outcome = transport.guarded_send(
+                        gui, uia, 100, frozenset({'Peer'}), self.path, self.root, db, 'peer',
+                        gate=lambda: True, account_valid=lambda: True, activity_allowed=lambda: True,
+                        desktop=desktop, image_check=lambda *_: None, sleep=lambda _d: None,
+                        confirm_timeout=0, sender=sender,
+                    )
+
+                self.assertEqual(outcome['status'], 'unconfirmed')
+                self.assertIn(expected, outcome['error'])
+
+    def test_post_paste_transient_changed_with_fg_false_still_submits_and_confirms(self):
+        desktop = FakeDesktop(in_foreground=False)
+        db = FakeDB()
+        sender = SimpleNamespace(
+            hwnd=100,
+            watch=SimpleNamespace(changed=False),
+            _post=Mock(),
+            click_screen=Mock(),
+        )
+        control = SimpleNamespace(
+            ControlTypeName='EditControl',
+            AutomationId='root.chat_input_field',
+            Name='Peer',
+        )
+        uia = SimpleNamespace(
+            hwnd=100,
+            _win=SimpleNamespace(NativeWindowHandle=100),
+            current_chat=lambda: 'Peer',
+            _chat_input=lambda: control,
+        )
+        gui = bg_media.BackgroundGUI(100)
+        bg_info = _make_bg_info('Peer', value='')
+
+        def choose(_s, _p, verify):
+            verify()
+            # 模拟右键浮层菜单关闭瞬间触发历史 changed=True，但微信已不在前台。
+            sender.watch.changed = True
+            bg_info['value'] = '\ufffc'
+            desktop.input_value = '\ufffc'
+
+        def fake_post(msg, *_a):
+            if msg == 0x0101:  # WM_KEYUP VK_RETURN
+                bg_info['value'] = ''
+                db.new = [{'sort_seq': 11, 'type': '图片', 'sender_username': 'self-user'}]
+
+        sender._post.side_effect = fake_post
+        fake_u = Mock()
+        fake_u.IsWindowVisible.return_value = True
+        fake_u.IsIconic.return_value = False
+        fake_u.GetForegroundWindow.return_value = 999
+
+        with patch.object(bg_media.bg, 'user32', fake_u), \
+                patch.object(bg_media.bg, 'read_ui', side_effect=lambda _h: bg_info), \
+                patch.object(bg_media, 'choose_image', side_effect=choose), \
+                patch.object(bg_media.time, 'sleep'):
+            outcome = transport.guarded_send(
+                gui, uia, 100, frozenset({'Peer'}), self.path, self.root, db, 'peer',
+                gate=lambda: True, account_valid=lambda: True, activity_allowed=lambda: True,
+                desktop=desktop, image_check=lambda *_: None, sleep=lambda _d: None,
+                confirm_timeout=0, sender=sender,
+            )
+
+        self.assertEqual(outcome, {'status': 'confirmed', 'error': ''})
+        sender.click_screen.assert_not_called()
+
+    def test_fg_break_during_poll_records_draft_observed_so_clearing_auto_unlocks(self):
+        desktop = FakeDesktop(in_foreground=False)
+        db = FakeDB()
+        sender = SimpleNamespace(hwnd=100, watch=SimpleNamespace(changed=False))
+        control = SimpleNamespace(
+            ControlTypeName='EditControl',
+            AutomationId='root.chat_input_field',
+            Name='Peer',
+        )
+        uia = SimpleNamespace(
+            hwnd=100,
+            _win=SimpleNamespace(NativeWindowHandle=100),
+            current_chat=lambda: 'Peer',
+            _chat_input=lambda: control,
+        )
+        gui = bg_media.BackgroundGUI(100)
+        bg_info = _make_bg_info('Peer', value='')
+
+        def choose(_s, _p, verify):
+            verify()
+            desktop.input_value = '\ufffc'
+            bg_info['value'] = '\ufffc'
+
+        def check_win(_s, **_k):
+            if desktop.input_value == '\ufffc':
+                raise ValueError('后台窗口状态发生变化(changed=True,visible=True,iconic=False,fg=True)')
+
+        with patch.object(bg_media, 'check_window', side_effect=check_win), \
+                patch.object(bg_media.bg, 'read_ui', side_effect=lambda _h: bg_info), \
+                patch.object(bg_media, 'choose_image', side_effect=choose):
+            outcome = transport.guarded_send(
+                gui, uia, 100, frozenset({'Peer'}), self.path, self.root, db, 'peer',
+                gate=lambda: True, account_valid=lambda: True, activity_allowed=lambda: True,
+                desktop=desktop, image_check=lambda *_: None, sleep=lambda _d: None,
+                confirm_timeout=0, sender=sender,
+            )
+
+        self.assertEqual(outcome['status'], 'unconfirmed')
+        self.assertTrue(outcome.get('draft_observed'))
+
+        # 用户手动清空输入框后，下一次检查自动解除隔离，无需重启桥接。
+        env = _make_send_sticker_env(self.root, self.path)
+        env['quarantined_input_value'] = Mock(return_value='')
+        env['sticker_input_is_blank'] = transport._is_blank
+        env['sticker_draft_quarantine']['peer'] = {
+            'hwnd': 100, 'aliases': frozenset({'Peer'}), 'draft_observed': True,
+        }
+        init(env)
+        load_function('sticker_quarantine_allows', env)
+        self.assertTrue(env['sticker_quarantine_allows']('peer', 'Peer'))
+        self.assertNotIn('peer', env['sticker_draft_quarantine'])
+
+    def test_quarantine_unobserved_auto_unlocks_after_settle_when_verified_empty(self):
+        clock = [100.0]
+        env = _make_send_sticker_env(self.root, self.path)
+        env['time'] = SimpleNamespace(time=lambda: clock[0], sleep=lambda _d: None)
+        env['sticker_input_is_blank'] = transport._is_blank
+        val = ['']
+        env['quarantined_input_value'] = lambda *_: val[0]
+        env['sticker_draft_quarantine']['peer'] = {
+            'hwnd': 100, 'aliases': frozenset({'Peer'}), 'draft_observed': False, 'at': 100.0,
+        }
+        init(env)
+        load_function('sticker_quarantine_allows', env)
+        # 未满 15s 且未观测到草稿时继续拦截
+        self.assertFalse(env['sticker_quarantine_allows']('peer', 'Peer'))
+        # 超过 15s 但输入框仍有草稿时依然严格拦截
+        clock[0] = 116.0
+        val[0] = '\ufffc'
+        self.assertFalse(env['sticker_quarantine_allows']('peer', 'Peer'))
+        # 超过 15s 且实证为空框时自动解除
+        val[0] = ''
+        self.assertTrue(env['sticker_quarantine_allows']('peer', 'Peer'))
+        self.assertNotIn('peer', env['sticker_draft_quarantine'])
+
+    def test_quarantine_reads_empty_via_bg_media_when_uia_unavailable(self):
+        env = _make_send_sticker_env(self.root, self.path)
+        env['sticker_input_is_blank'] = transport._is_blank
+        env['quarantined_input_value'] = Mock(return_value=None)
+        env['sticker_draft_quarantine']['peer'] = {
+            'hwnd': 100, 'aliases': frozenset({'Peer'}), 'draft_observed': True,
+        }
+        init(env)
+        load_function('sticker_quarantine_allows', env)
+        with patch.object(bg_media, 'read_quarantined_input', return_value='\n') as reader:
+            self.assertTrue(env['sticker_quarantine_allows']('peer', 'Peer'))
+        reader.assert_called_once_with(100, frozenset({'Peer'}))
+        self.assertNotIn('peer', env['sticker_draft_quarantine'])
 
 
 if __name__ == '__main__':

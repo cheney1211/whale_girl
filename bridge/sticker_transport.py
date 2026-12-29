@@ -514,7 +514,7 @@ def quarantined_input_value(gui, hwnd, aliases):
         return None
 
 
-_SAFE_REASON_RE = re.compile(r'^[A-Za-z0-9_.:/\s\u4e00-\u9fff()=-]{1,80}$')
+_SAFE_REASON_RE = re.compile(r'^[A-Za-z0-9_.:,/\s\u4e00-\u9fff()=-]{1,120}$')
 
 
 def _safe_transport_reason(exc, path=''):
@@ -529,6 +529,22 @@ def _safe_transport_reason(exc, path=''):
     if not text or '<path>' in text or '<file>' in text or '\\' in text or '/' in text or not _SAFE_REASON_RE.match(text):
         return kind
     return '%s: %s' % (kind, text)
+
+
+def _safe_guard_reason(problem):
+    """脱敏 guard_problem() 文案，绝不回显联系人标题或路径。"""
+    text = str(problem or '').strip()
+    if not text:
+        return 'unknown'
+    if text.startswith('current chat title is '):
+        return 'chat_title_mismatch'
+    if text.startswith('chat input title is '):
+        return 'input_title_mismatch'
+    if text.startswith('guard read failed:'):
+        return 'guard_read_failed'
+    if '\\' in text or '/' in text or not _SAFE_REASON_RE.match(text):
+        return 'guard_rejected'
+    return text
 
 
 def guarded_send(gui, uia, hwnd, aliases, path, root, db, username, gate,
@@ -556,14 +572,17 @@ def guarded_send(gui, uia, hwnd, aliases, path, root, db, username, gate,
         baseline = watermark(db, username)
         approved, fingerprint = validate_path(path, root, image_check)
 
-        def guard(*, require_focus=True):
+        def guard(*, require_focus=True, allow_transient=False):
             # Potentially blocking HTTP/DB work precedes immediate window/title/focus reads.
             if not gate() or not activity_allowed() or not account_valid() or db_identity(db) != identity:
                 return None
             if sender:
                 import bg_media
                 try:
-                    bg_media.check_window(sender)
+                    if allow_transient:
+                        bg_media.check_window(sender, allow_transient=True)
+                    else:
+                        bg_media.check_window(sender)
                 except Exception:
                     return None
                 if sender.hwnd != hwnd:
@@ -582,7 +601,7 @@ def guarded_send(gui, uia, hwnd, aliases, path, root, db, username, gate,
                 return None
             return control
 
-        def guard_problem():
+        def guard_problem(*, allow_transient=False):
             """只读：返回第一条不满足的条件名，失败日志才有可操作信息。"""
             try:
                 if not gate():
@@ -596,7 +615,10 @@ def guarded_send(gui, uia, hwnd, aliases, path, root, db, username, gate,
                 if sender:
                     import bg_media
                     try:
-                        bg_media.check_window(sender)
+                        if allow_transient:
+                            bg_media.check_window(sender, allow_transient=True)
+                        else:
+                            bg_media.check_window(sender)
                     except Exception as exc:
                         return 'background window changed: %s' % (exc,)
                     if sender.hwnd != hwnd:
@@ -698,14 +720,16 @@ def guarded_send(gui, uia, hwnd, aliases, path, root, db, username, gate,
         # 每轮核对原账号、窗口、会话和焦点，一旦读到非预期草稿就立即停止。
         stage = 'poll_attachment'
         value = None
+        poll_break_reason = ''
         poll_rounds = 40 if sender else 25
         deadline = time.monotonic() + (4.0 if sender else 2.5)
         for _ in range(poll_rounds):
             if time.monotonic() >= deadline:
                 break
             sleep(0.1)
-            control = guard()
+            control = guard(allow_transient=True)
             if control is None:
+                poll_break_reason = 'guard=' + _safe_guard_reason(guard_problem(allow_transient=True))
                 break
             try:
                 value = desktop.value(control)
@@ -717,11 +741,38 @@ def guarded_send(gui, uia, hwnd, aliases, path, root, db, username, gate,
                 break
         draft_observed = isinstance(value, str) and not _is_blank(value)
         if not _is_attachment(value):
-            return result('unconfirmed', 'no exact attachment draft evidence; Enter not pressed; clear draft manually; do not retry',
+            if poll_break_reason and not draft_observed:
+                # 提前中断（例如误点微信导致 fg=True）时做一次纯只读补测，
+                # 确保若草稿其实已落框，用户后续手动清空即可自动解除隔离而无需重启桥接。
+                try:
+                    if (uia._win is not None
+                            and int(uia._win.NativeWindowHandle) == hwnd
+                            and _alias_match(uia.current_chat(), aliases)):
+                        probe = uia._chat_input()
+                        if (probe is not None
+                                and getattr(probe, 'ControlTypeName', '') == 'EditControl'
+                                and _alias_match(_input_title(getattr(probe, 'Name', '')), aliases)
+                                and 'chat_input_field' in str(getattr(probe, 'AutomationId', '') or '').split('.')):
+                            probed_value = desktop.value(probe)
+                            if isinstance(probed_value, str) and not _is_blank(probed_value):
+                                draft_observed = True
+                except Exception:
+                    pass
+            if poll_break_reason:
+                detail = poll_break_reason
+            elif value is None:
+                detail = 'input=unreadable'
+            elif _is_blank(value):
+                detail = 'input=empty'
+            else:
+                detail = 'input=other_draft'
+            return result('unconfirmed',
+                          'no exact attachment draft evidence (%s); Enter not pressed; clear draft manually; do not retry'
+                          % detail,
                           draft_may_remain=True, draft_observed=draft_observed)
         # Recheck immediately at the irreversible action boundary, including backend generation.
         stage = 'pre_submit_check'
-        control = guard()
+        control = guard(allow_transient=True)
         if control is None:
             return result('unconfirmed', 'send gates changed after paste (focus/target lost); Enter not pressed; clear draft manually; do not retry',
                           draft_may_remain=True, draft_observed=draft_observed)

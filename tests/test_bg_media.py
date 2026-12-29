@@ -116,22 +116,76 @@ class BackgroundMedia(unittest.TestCase):
                 media.record(sender, 'A', (22,33), Mock(side_effect=TimeoutError), lambda: False)
         self.assertEqual([call.args for call in sender.click_screen.call_args_list], [(22,33),(31,30)])
 
-    def test_transient_activation_prevents_submission_even_after_focus_returns(self):
+    def test_active_foreground_wechat_prevents_submission(self):
         with patch.object(media.bg, 'user32') as u:
-            u.GetForegroundWindow.return_value = 11
+            u.GetForegroundWindow.return_value = 42
+            u.IsWindowVisible.return_value = True
             u.IsIconic.return_value = False
             sender = Mock(hwnd=42, original_fg=11)
             sender.watch.changed = True
-            with patch.object(media.bg, 'read_ui', return_value=dict(edit=Node(Name='A'), value='\ufffc', send_xy=(1,2))):
+            with patch.object(media.bg, 'read_ui', return_value=dict(edit=Node(Name='A'), value='\ufffc', send_xy=(1, 2))):
                 with self.assertRaises(ValueError):
                     media.submit_image(sender, 'A')
+            sender._post.assert_not_called()
             sender.click_screen.assert_not_called()
+
+    def test_transient_activation_blocks_pre_paste_but_allows_post_paste_submit_when_focus_left(self):
+        with patch.object(media.bg, 'user32') as u:
+            u.GetForegroundWindow.return_value = 11
+            u.IsWindowVisible.return_value = True
+            u.IsIconic.return_value = False
+            sender = Mock(hwnd=42, original_fg=11)
+            sender.watch.changed = True
+            # 粘贴前仍严格拦截历史 changed=True
+            with self.assertRaises(ValueError):
+                media.check_window(sender)
+            # 粘贴落框后，当前微信已不在前台且单附件未变时允许后台回车提交
+            ready = dict(edit=Node(Name='A'), value='\ufffc', send_xy=(1, 2), send_button=Node(IsEnabled=True))
+            cleared = dict(edit=Node(Name='A'), value='', send_xy=(1, 2), send_button=Node(IsEnabled=False))
+            with patch.object(media.bg, 'read_ui', side_effect=[ready, cleared]), \
+                    patch.object(media.time, 'sleep'):
+                media.submit_image(sender, 'A')
+            self.assertEqual(
+                [c.args for c in sender._post.call_args_list],
+                [
+                    (media.bg.WM_SETFOCUS, 0, 0),
+                    (0x0100, 0x0D, 0x001C0001),
+                    (0x0101, 0x0D, 0xC01C0001),
+                    (media.bg.WM_KILLFOCUS, 0, 0),
+                ],
+            )
+            sender.click_screen.assert_not_called()
+
+    def test_foreground_watch_debounces_brief_popup_flash(self):
+        clock = [10.0]
+        watch = media.bg._ForegroundWatch(100, changed_debounce=0.04)
+        watch.started_input = 100
+        watch.last_input = 100
+        with patch.object(media.bg.time, 'monotonic', side_effect=lambda: clock[0]), \
+                patch.object(media.bg, '_last_input_tick', return_value=100):
+            # 闪焦 15ms 后离开前台，不应锁存 changed
+            with patch.object(media.bg, '_foreground_hwnd', return_value=100):
+                watch._observe()
+                clock[0] = 10.015
+                watch._observe()
+            self.assertFalse(watch.changed)
+            with patch.object(media.bg, '_foreground_hwnd', return_value=200):
+                watch._observe()
+            # 持续停在前台达到 40ms 后应锁存 changed=True
+            clock[0] = 10.020
+            with patch.object(media.bg, '_foreground_hwnd', return_value=100):
+                watch._observe()
+                self.assertFalse(watch.changed)
+                clock[0] = 10.065
+                watch._observe()
+            self.assertTrue(watch.changed)
 
     def test_changed_attachment_never_clicked(self):
         sender = Mock()
         with patch.object(media.bg, 'read_ui', return_value=dict(edit=Node(Name='A'), value='text', send_xy=(1,2))):
             with self.assertRaises(ValueError):
                 media.submit_image(sender, 'A')
+        sender._post.assert_not_called()
         sender.click_screen.assert_not_called()
 
     def test_exact_recipient_preserves_numeric_suffix(self):
@@ -342,18 +396,66 @@ class BackgroundMedia(unittest.TestCase):
                         send_button=Node(IsEnabled=False))
         enabled = dict(edit=Node(Name='A'), value='\ufffc', send_xy=(10, 20),
                        send_button=Node(IsEnabled=True))
+        cleared = dict(edit=Node(Name='A'), value='', send_xy=(10, 20),
+                       send_button=Node(IsEnabled=False))
         clock = [0.0]
 
         def advance(delay):
             clock[0] += delay
 
         with patch.object(media, 'check_window'), \
-                patch.object(media.bg, 'read_ui', side_effect=[disabled, enabled]), \
+                patch.object(media.bg, 'read_ui', side_effect=[disabled, enabled, cleared]), \
                 patch.object(media.time, 'monotonic', side_effect=lambda: clock[0]), \
                 patch.object(media.time, 'sleep', side_effect=advance):
             media.submit_image(sender, 'A')
 
+        self.assertEqual(
+            [c.args for c in sender._post.call_args_list],
+            [
+                (media.bg.WM_SETFOCUS, 0, 0),
+                (0x0100, 0x0D, 0x001C0001),
+                (0x0101, 0x0D, 0xC01C0001),
+                (media.bg.WM_KILLFOCUS, 0, 0),
+            ],
+        )
+        sender.click_screen.assert_not_called()
+
+    def test_submit_image_falls_back_to_click_only_when_attachment_still_remains(self):
+        sender = Mock(hwnd=42)
+        ready = dict(edit=Node(Name='A'), value='\ufffc', send_xy=(10, 20),
+                     send_button=Node(IsEnabled=True))
+        still_there = dict(edit=Node(Name='A'), value='\ufffc\n', send_xy=(10, 20),
+                           send_button=Node(IsEnabled=True))
+        with patch.object(media, 'check_window'), \
+                patch.object(media, '_wait_mouse_released') as wait_mouse, \
+                patch.object(media.bg, 'read_ui', side_effect=[ready, still_there]), \
+                patch.object(media.time, 'sleep'):
+            media.submit_image(sender, 'A')
+
+        self.assertEqual(
+            [c.args for c in sender._post.call_args_list],
+            [
+                (media.bg.WM_SETFOCUS, 0, 0),
+                (0x0100, 0x0D, 0x001C0001),
+                (0x0101, 0x0D, 0xC01C0001),
+                (media.bg.WM_KILLFOCUS, 0, 0),
+            ],
+        )
+        wait_mouse.assert_called_once_with(sender)
         sender.click_screen.assert_called_once_with(10, 20)
+
+    def test_wait_mouse_released_waits_until_buttons_up(self):
+        sender = Mock(hwnd=42)
+        # 第一轮左键按下，第二轮已松开
+        seq = iter([0x8000, 0, 0, 0])
+        sleeps = []
+        with patch.object(media.bg, 'user32', Node(GetAsyncKeyState=lambda _vk: next(seq))), \
+                patch.object(media, 'check_window') as check_win, \
+                patch.object(media.time, 'sleep', side_effect=sleeps.append):
+            media._wait_mouse_released(sender, timeout=0.5)
+
+        self.assertEqual(sleeps, [0.03])
+        check_win.assert_called_once_with(sender)
 
     def test_navigate_distinguishes_draft_and_target_mismatch(self):
         sender = Mock(hwnd=42)

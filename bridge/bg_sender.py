@@ -1340,7 +1340,7 @@ def _foreground_hwnd():
 class _ForegroundWatch:
     """Distinguish bridge activation from a user's foreground takeover."""
 
-    def __init__(self, hwnd):
+    def __init__(self, hwnd, *, changed_debounce=0.04):
         self.hwnd = hwnd
         self.stop = threading.Event()
         self.changed = False
@@ -1351,12 +1351,15 @@ class _ForegroundWatch:
         self.last_input = None
         self.takeover = False
         self.lock = threading.Lock()
+        self._changed_debounce = max(0.0, float(changed_debounce))
+        self._fg_since = None
 
     def start(self):
         self.started_input = _last_input_tick()
         self.last_input = self.started_input
         if _foreground_hwnd() == self.hwnd:
             self.changed = True
+            self._fg_since = time.monotonic()
         self.thread = threading.Thread(target=self._sample, daemon=True)
         self.thread.start()
 
@@ -1375,9 +1378,18 @@ class _ForegroundWatch:
                     self.takeover = True
             self.last_input = tick
             if foreground:
-                self.changed = True
+                now = time.monotonic()
+                if self._fg_since is None:
+                    self._fg_since = now
                 if tick is None or self.started_input is None:
                     self.takeover = True
+                # 过滤关闭 Qt 浮层菜单等产生的数毫秒瞬时闪焦；持续停在前台或伴随输入才锁存 changed。
+                if (self._changed_debounce <= 0.0
+                        or (now - self._fg_since) >= self._changed_debounce
+                        or self.takeover):
+                    self.changed = True
+            else:
+                self._fg_since = None
             return self.takeover
 
     @property

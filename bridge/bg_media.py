@@ -48,6 +48,30 @@ class BackgroundUIA:
         return self._last_info.get('edit')
 
 
+def read_quarantined_input(hwnd, aliases):
+    """纯只读：通过 FindAll(Descendants) 核验被隔离目标的当前输入框内容，绝不激活或发消息。"""
+    try:
+        hwnd = int(hwnd or 0)
+        if not hwnd or not aliases:
+            return None
+        info = bg.read_ui(hwnd)
+        ctrl = info.get('ctrl')
+        if ctrl is None or int(getattr(ctrl, 'NativeWindowHandle', 0) or 0) != hwnd:
+            return None
+        edit = info.get('edit')
+        if (edit is None
+                or getattr(edit, 'ControlTypeName', '') != 'EditControl'
+                or 'chat_input_field' not in str(getattr(edit, 'AutomationId', '') or '').split('.')):
+            return None
+        chat = exact_chat(info)
+        if not chat or not any(str(a or '').strip() == chat for a in aliases):
+            return None
+        value = info.get('value')
+        return value if isinstance(value, str) else None
+    except Exception:
+        return None
+
+
 def tray_icon(nodes):
     hits = [n for n in nodes if n.AutomationId == 'NotifyItemIcon'
             and n.Name.strip() in ('微信', 'WeChat', 'Weixin') and not n.IsOffscreen]
@@ -270,13 +294,13 @@ def record(sender, chat, start, play, cancelled):
                 pass
 
 
-def check_window(sender):
+def check_window(sender, *, allow_transient=False):
     u = bg.user32
     changed = bool(sender.watch.changed)
     visible = bool(u.IsWindowVisible(sender.hwnd))
     iconic = bool(u.IsIconic(sender.hwnd))
     fg_self = bool(u.GetForegroundWindow() == sender.hwnd)
-    if changed or not visible or iconic or fg_self:
+    if (not allow_transient and changed) or not visible or iconic or fg_self:
         raise ValueError(
             '后台窗口状态发生变化(changed=%s,visible=%s,iconic=%s,fg=%s)'
             % (changed, visible, iconic, fg_self)
@@ -338,6 +362,30 @@ _PICKER_TITLES = ('选择文件', '打开', '選擇檔案', '開啟', 'Select Fi
 _PASTE_MENU_LABELS = ('粘贴', '粘貼', 'Paste')
 _CF_HDROP = 15
 _GMEM_MOVEABLE_ZEROINIT = 0x0042
+
+
+def _wait_mouse_released(sender, timeout=0.8, *, allow_transient=False):
+    """避开用户正在按住鼠标左右键的瞬间，减少 WM_CANCELMODE 打断后台菜单/点击。"""
+    try:
+        get_key = bg.user32.GetAsyncKeyState
+    except AttributeError:
+        return
+    deadline = time.monotonic() + max(0.0, float(timeout))
+    while True:
+        try:
+            left_down = bool(get_key(0x01) & 0x8000)
+            right_down = bool(get_key(0x02) & 0x8000)
+        except Exception:
+            return
+        if not left_down and not right_down:
+            return
+        if time.monotonic() >= deadline:
+            return
+        time.sleep(0.03)
+        if allow_transient:
+            check_window(sender, allow_transient=True)
+        else:
+            check_window(sender)
 
 
 def _copy_file_to_clipboard(path):
@@ -461,6 +509,7 @@ def _paste_image_via_context_menu(sender, path, verify):
 
         verify()
         check_window(sender)
+        _wait_mouse_released(sender)
         pt = wintypes.POINT(int(sx), int(sy))
         if not bg.DPI_AWARE:
             try:
@@ -511,6 +560,7 @@ def _paste_image_via_context_menu(sender, path, verify):
         if (not gui.IsWindow(menu_h) or not gui.IsWindowVisible(menu_h)
                 or owner(menu_h)[1] != pid):
             raise PreSubmitError('粘贴菜单窗口已变化')
+        _wait_mouse_released(sender)
         bg.WeChatSender(menu_h).click_screen(*paste_xy)
         submitted = True
     except PreSubmitError:
@@ -647,13 +697,15 @@ def choose_image(sender, path, verify):
 
 
 def submit_image(sender, chat):
+    # 图片已落框后只按实时窗口状态校验：当前微信不在前台、未最小化且会话/单附件未变时继续提交，
+    # 避免关闭右键浮层瞬间的历史闪焦（watch.changed=True, fg=False）把图片晾在输入框里。
     info = bg.read_ui(sender.hwnd)
     send_btn = info.get('send_button')
     if send_btn is not None and getattr(send_btn, 'IsEnabled', True) is False:
         wait_sec = max(0.05, float(bg.TIMING.get('sendEnabled', 0.35)))
         deadline = time.monotonic() + wait_sec
         while time.monotonic() < deadline:
-            check_window(sender)
+            check_window(sender, allow_transient=True)
             time.sleep(.05)
             info = bg.read_ui(sender.hwnd)
             send_btn = info.get('send_button')
@@ -663,7 +715,31 @@ def submit_image(sender, chat):
             or not info['send_xy']
             or (send_btn is not None and getattr(send_btn, 'IsEnabled', True) is False)):
         raise ValueError('附件或目标已变化')
-    check_window(sender)
-    sender.click_screen(*info['send_xy'])
-    # PostMessage 返回时微信尚未消费抬起事件，不能立即最小化。
-    time.sleep(max(0.4, float(bg.TIMING.get('afterClick', 0.4))))
+    check_window(sender, allow_transient=True)
+    # 优先走纯键盘窗口消息提交，彻底避开用户真实鼠标点击对按下/抬起状态机的干扰。
+    sender._post(bg.WM_SETFOCUS, 0, 0)
+    try:
+        time.sleep(max(0.05, float(bg.TIMING.get('focusGap', 0.10))))
+        check_window(sender, allow_transient=True)
+        sender._post(0x0100, 0x0D, 0x001C0001)  # WM_KEYDOWN VK_RETURN
+        time.sleep(0.05)
+        sender._post(0x0101, 0x0D, 0xC01C0001)  # WM_KEYUP   VK_RETURN
+    finally:
+        try:
+            sender._post(bg.WM_KILLFOCUS, 0, 0)
+        except Exception:
+            pass
+    # PostMessage 返回时微信尚未消费回车事件，先等待再决定是否需要兜底点击。
+    after_wait = max(0.4, float(bg.TIMING.get('afterClick', 0.4)))
+    time.sleep(after_wait)
+    after = bg.read_ui(sender.hwnd)
+    after_btn = after.get('send_button')
+    # 仅在明确确认原会话输入框仍残留单个附件占位符时（如设为 Ctrl+Enter 发送）才补点一次。
+    if (exact_chat(after) == chat
+            and str(after.get('value')).strip() == '\ufffc'
+            and after.get('send_xy')
+            and (after_btn is None or getattr(after_btn, 'IsEnabled', True) is not False)):
+        check_window(sender, allow_transient=True)
+        _wait_mouse_released(sender, allow_transient=True)
+        sender.click_screen(*after['send_xy'])
+        time.sleep(after_wait)

@@ -18,11 +18,15 @@ class StickerMixin:
                     compat = self._compat_mod()
                     if self.ACCOUNT.get('verified') and int(self.ACCOUNT.get('hwnd') or 0) == entry['hwnd'] and (compat is not None) and (int(compat.pinned_window() or 0) == entry['hwnd']) and self.wechat_window_alive():
                         value = G.quarantined_input_value(self.gui, entry['hwnd'], entry['aliases'])
+                        if value is None and getattr(G, 'BACKGROUND_SEND', False):
+                            import bg_media
+                            value = bg_media.read_quarantined_input(entry['hwnd'], entry['aliases'])
                 except Exception:
                     pass
                 if isinstance(value, str) and (not G.sticker_input_is_blank(value)):
                     entry['draft_observed'] = True
-                if G.sticker_input_is_blank(value) and entry['draft_observed']:
+                settled_empty = bool(entry.get('at') and (G.time.time() - float(entry['at'])) >= 15.0)
+                if G.sticker_input_is_blank(value) and (entry['draft_observed'] or settled_empty):
                     self.sticker_draft_quarantine.pop(key, None)
                 else:
                     return False
@@ -186,7 +190,11 @@ class StickerMixin:
                                                 except Exception:
                                                     outcome = G.sticker_result('unconfirmed', 'transport action is uncertain; a draft may remain; do not retry', draft_may_remain=True)
                                                 if outcome.get('draft_may_remain') or outcome.get('status') == 'unconfirmed':
-                                                    self.sticker_draft_quarantine[canonical] = {'hwnd': hwnd, 'aliases': aliases, 'draft_observed': bool(outcome.get('draft_observed'))}
+                                                    observed = bool(outcome.get('draft_observed'))
+                                                    entry = {'hwnd': hwnd, 'aliases': aliases, 'draft_observed': observed}
+                                                    if not observed:
+                                                        entry['at'] = G.time.time()
+                                                    self.sticker_draft_quarantine[canonical] = entry
                                                     bg_outcome = outcome
                                                 elif outcome.get('status') == 'failed' and str(outcome.get('error') or '').startswith('background file picker aborted before submit:'):
                                                     bg_fallback_reason = str(outcome.get('error') or 'background_picker_aborted')
@@ -295,7 +303,11 @@ class StickerMixin:
                         except Exception:
                             outcome = G.sticker_result('unconfirmed', 'transport action is uncertain; a draft may remain; do not retry', draft_may_remain=True)
                         if outcome.get('draft_may_remain') or outcome.get('status') == 'unconfirmed':
-                            self.sticker_draft_quarantine[canonical] = {'hwnd': hwnd, 'aliases': aliases, 'draft_observed': bool(outcome.get('draft_observed'))}
+                            observed = bool(outcome.get('draft_observed'))
+                            entry = {'hwnd': hwnd, 'aliases': aliases, 'draft_observed': observed}
+                            if not observed:
+                                entry['at'] = G.time.time()
+                            self.sticker_draft_quarantine[canonical] = entry
                         return outcome
                     except Exception:
                         return G.sticker_result('failed', 'sticker safety checks are unavailable')
