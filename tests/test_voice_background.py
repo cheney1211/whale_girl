@@ -196,6 +196,46 @@ class VoiceWorkerBackgroundTest(unittest.TestCase):
         u.ShowWindow.assert_not_called()
         u.SetForegroundWindow.assert_not_called()
 
+    def test_background_pre_record_error_reports_failed_instead_of_uncertain(self):
+        go = {
+            "Chat": "文件传输助手",
+            "Background": True,
+            "Pid": 123,
+            "Foreground": 99,
+            "Unhide": True,
+        }
+        Path(str(self.job) + ".go").write_text(json.dumps(go, ensure_ascii=False), encoding="utf-8")
+        sender = Mock(hwnd=42, original_fg=99, watch=SimpleNamespace(changed=False))
+        info = {
+            "nodes": [SimpleNamespace() for _ in range(bg_media.bg.MIN_NODES)],
+            "ctrl": SimpleNamespace(ProcessId=123),
+            "edit": SimpleNamespace(Name="文件传输助手长按鼠标 语音输入"),
+            "value": "",
+        }
+
+        @contextmanager
+        def fake_session(hwnd, unhide=True):
+            yield sender
+
+        with (
+            patch.object(voice_worker, "user32") as u,
+            patch.object(voice_worker.time, "sleep"),
+            patch.object(voice_media, "require_device", return_value="stub-device"),
+            patch.object(voice_media, "load_key", return_value="fixture-key"),
+            patch.object(voice_media, "synthesize", side_effect=self._synth),
+            patch.object(bg_media, "session", side_effect=fake_session),
+            patch.object(bg_media.bg, "read_ui", return_value=info),
+            patch.object(bg_media, "button", return_value=(20, 30)),
+            patch.object(bg_media, "check_window"),
+            patch.object(bg_media, "record", side_effect=bg_media.PreRecordError("未能打开微信录音面板")),
+        ):
+            code = voice_worker.run(self.root, str(self.job))
+        self.assertEqual(code, 2)
+        outcome = json.loads(Path(str(self.job) + ".result").read_text(encoding="utf-8"))
+        self.assertEqual(outcome["Status"], "failed")
+        u.ShowWindow.assert_not_called()
+        u.SetForegroundWindow.assert_not_called()
+
 
 class VoiceMixinBackgroundTargetTest(unittest.TestCase):
     def _make_engine(self, *, background=True, enabled=True, fallback=True, unhide=True):

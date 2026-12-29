@@ -365,5 +365,90 @@ class ForegroundRecoveryTest(unittest.TestCase):
                 patch.object(bg_sender, '_last_input_tick', return_value=11):
             self.assertTrue(watch.user_takeover)
 
+    def test_open_chat_retries_click_when_first_row_click_is_swallowed(self):
+        clicks = []
+        row = SimpleNamespace(BoundingRectangle=SimpleNamespace(left=0, top=0, right=200, bottom=40))
+        pending = {'nodes': [object()] * 30, 'chat': '其他会话', 'rows': [('文件传输助手', row)], 'tabs': []}
+        switched = {'nodes': [object()] * 30, 'chat': '文件传输助手', 'rows': [('文件传输助手', row)], 'tabs': []}
+        sender = SimpleNamespace(hwnd=42, click_screen=lambda x, y: clicks.append((x, y)))
+        clock = [0.0]
+
+        def advance(delay):
+            clock[0] += max(0.5, delay)
+
+        with patch.object(bg_sender, '_wait_mouse_idle') as wait_idle, \
+                patch.object(bg_sender, '_foreground_hwnd', return_value=99), \
+                patch.object(bg_sender.user32, 'IsIconic', return_value=False), \
+                patch.object(bg_sender, 'read_ui', side_effect=[pending, pending, pending, switched]), \
+                patch.object(bg_sender.time, 'monotonic', side_effect=lambda: clock[0]), \
+                patch.object(bg_sender.time, 'sleep', side_effect=advance):
+            self.assertTrue(bg_sender.open_chat(sender, ['文件传输助手'], timeout=5.0))
+        self.assertEqual(clicks, [(100, 20), (100, 20)])
+        self.assertEqual(wait_idle.call_count, 2)
+
+    def test_search_chat_tolerates_non_wechat_foreground_switch(self):
+        import types
+        clicks = []
+        search_box = SimpleNamespace(
+            ClassName='mmui::XValidatorTextEdit',
+            Name='搜索',
+            IsOffscreen=False,
+            HasKeyboardFocus=True,
+            BoundingRectangle=SimpleNamespace(left=10, top=10, right=110, bottom=40),
+            GetValuePattern=lambda: box_val,
+        )
+        box_val = SimpleNamespace(Value='')
+        popup_root = SimpleNamespace(ClassName='mmui::SearchContentPopover')
+        hit = SimpleNamespace(
+            ClassName='mmui::SearchContentCellView',
+            Name='Target',
+            IsOffscreen=False,
+            BoundingRectangle=SimpleNamespace(left=20, top=50, right=180, bottom=80),
+        )
+        popup_open = [False]
+        fg = [11]
+
+        def fake_post(msg, wp, lp):
+            if msg == bg_sender.WM_CHAR:
+                box_val.Value += chr(wp)
+
+        sender = SimpleNamespace(
+            hwnd=42,
+            _post=fake_post,
+            end_input=lambda: None,
+            click_screen=lambda x, y: (clicks.append(('main', x, y)), popup_open.__setitem__(0, True)),
+        )
+        info = {'nodes': [search_box], 'value': '', 'ctrl': SimpleNamespace(ProcessId=99)}
+        search_box.HasKeyboardFocus = False
+        orig_click = sender.click_screen
+
+        def open_popup(x, y):
+            search_box.HasKeyboardFocus = True
+            fg[0] = 22  # 切换到另一个非微信窗口
+            orig_click(x, y)
+
+        sender.click_screen = open_popup
+        gui = types.ModuleType('win32gui')
+        gui.IsWindowVisible = lambda _h: True
+        gui.GetClassName = lambda _h: 'Qt51514QWindowToolSaveBits'
+        gui.EnumWindows = lambda cb, _extra: cb(777, None) if popup_open[0] else None
+        process = types.ModuleType('win32process')
+        process.GetWindowThreadProcessId = lambda _h: (1, 99)
+        fake_popup_sender = SimpleNamespace(click_screen=lambda x, y: clicks.append(('popup', x, y)))
+        op = SimpleNamespace(can_continue=lambda: True)
+
+        with patch.dict(sys.modules, {'win32gui': gui, 'win32process': process}), \
+                patch.object(bg_sender.user32, 'GetForegroundWindow', side_effect=lambda: fg[0]), \
+                patch.object(bg_sender.user32, 'IsIconic', return_value=False), \
+                patch.object(bg_sender.user32, 'IsWindowVisible', return_value=True), \
+                patch.object(bg_sender, '_running_wechat_version', return_value=(4, 2, 0)), \
+                patch.object(bg_sender, '_uia', return_value=SimpleNamespace(ControlFromHandle=lambda _h: popup_root)), \
+                patch.object(bg_sender, '_descendants', return_value=[hit]), \
+                patch.object(bg_sender, '_wait_mouse_idle'), \
+                patch.object(bg_sender, 'WeChatSender', return_value=fake_popup_sender), \
+                patch.object(bg_sender.time, 'sleep'):
+            self.assertTrue(bg_sender._search_chat(sender, info, 'Target', op, timeout=2.0))
+        self.assertEqual(clicks, [('main', 60, 25), ('popup', 100, 65)])
+
 if __name__ == '__main__':
     unittest.main()
