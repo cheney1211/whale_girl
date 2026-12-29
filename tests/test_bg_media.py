@@ -98,6 +98,37 @@ class BackgroundMedia(unittest.TestCase):
             self.assertTrue(media.restore_tray(42))
         self.assertEqual(state, {'visible': True, 'iconic': True, 'foreground': 99})
 
+    def test_restore_tray_works_on_empty_desktop_with_zero_foreground(self):
+        state = {'visible': False, 'iconic': False, 'foreground': 0}
+
+        class Icon:
+            AutomationId = 'NotifyItemIcon'
+            Name = '微信'
+            IsOffscreen = False
+
+            def GetInvokePattern(self):
+                return Node(Invoke=lambda: state.update(visible=True, iconic=False, foreground=42))
+
+        gui = types.ModuleType('win32gui')
+        gui.FindWindow = lambda cls, title: 10
+        gui.IsWindowVisible = lambda hwnd: state['visible'] if hwnd == 42 else True
+        gui.IsIconic = lambda hwnd: state['iconic']
+        gui.GetForegroundWindow = lambda: state['foreground']
+        gui.ShowWindow = lambda hwnd, command: state.update(iconic=True, foreground=0)
+        gui.EnumWindows = lambda callback, extra: None
+        gui.GetClassName = lambda hwnd: 'Qt51514QWindowIcon'
+        gui.GetWindowText = lambda hwnd: '微信'
+        process = types.ModuleType('win32process')
+        process.GetWindowThreadProcessId = lambda hwnd: (1, 44 if hwnd == 42 else 55)
+        shell = types.SimpleNamespace(ControlFromHandle=lambda hwnd: [Icon()])
+
+        with patch.dict(sys.modules, {'win32gui': gui, 'win32process': process}), \
+                patch.object(media.bg, '_uia', return_value=shell), \
+                patch.object(media.bg, '_descendants', side_effect=lambda nodes: nodes), \
+                patch.object(media.time, 'sleep'):
+            self.assertTrue(media.restore_tray(42))
+        self.assertEqual(state, {'visible': True, 'iconic': True, 'foreground': 0})
+
     def test_recording_uses_only_inner_send_and_cancels_on_failure(self):
         def node(cls, left, width, name=''):
             return Node(ClassName='mmui::'+cls, Name=name, BoundingRectangle=Node(
@@ -577,13 +608,13 @@ class BackgroundMedia(unittest.TestCase):
                 media.choose_image(sender, r'C:\stickers\a.png', lambda: {})
         dialog_fn.assert_not_called()
 
-    def test_session_restores_minimize_for_normal_minimized_but_not_tray_restored(self):
+    def test_session_restores_minimize_for_minimized_and_tray_restored(self):
         from contextlib import contextmanager
         watches = []
 
         @contextmanager
         def fake_restore(_hwnd):
-            w = Node(minimize_on_exit=True, start=Mock())
+            w = Node(minimize_on_exit=True, ignore_pointer_only=False, start=Mock())
             watches.append(w)
             yield w
 
@@ -595,21 +626,171 @@ class BackgroundMedia(unittest.TestCase):
                 patch.object(media.bg, '_restore_minimized', side_effect=fake_restore), \
                 patch.object(media.bg, 'user32', fake_u), \
                 patch.object(media.bg, 'WeChatSender', return_value=Mock(hwnd=42)), \
+                patch.object(media, '_is_empty_desktop_foreground', return_value=False), \
                 patch.object(media, 'check_window'), \
                 patch.object(media.time, 'sleep'):
             with media.session(42, unhide=True):
                 pass
         self.assertTrue(watches[-1].minimize_on_exit)
+        self.assertFalse(watches[-1].ignore_pointer_only)
 
         watches.clear()
         fake_u.IsWindowVisible.return_value = False
+        fake_u.GetForegroundWindow.return_value = 0
         with patch.object(media.bg, '_WriteGuard', side_effect=lambda: fake_restore(0)), \
                 patch.object(media.bg, '_restore_minimized', side_effect=fake_restore), \
                 patch.object(media.bg, 'user32', fake_u), \
                 patch.object(media.bg, 'WeChatSender', return_value=Mock(hwnd=42)), \
+                patch.object(media, '_is_empty_desktop_foreground', return_value=True), \
                 patch.object(media, 'restore_tray', return_value=True), \
                 patch.object(media, 'check_window'), \
                 patch.object(media.time, 'sleep'):
             with media.session(42, unhide=True):
                 pass
-        self.assertFalse(watches[-1].minimize_on_exit)
+        # 托盘唤醒后也自动最小化回任务栏，且空桌面下忽略纯鼠标晃动
+        self.assertTrue(watches[-1].minimize_on_exit)
+        self.assertTrue(watches[-1].ignore_pointer_only)
+
+    def test_empty_desktop_passive_foreground_allows_submit_only_without_user_input(self):
+        import ctypes
+
+        def make_get_cls(mapping):
+            def _get_cls(hwnd, buf, size):
+                name = mapping.get(int(hwnd), '')
+                if not name:
+                    return 0
+                raw = name[: size - 1]
+                ctypes.memmove(buf, ctypes.create_unicode_buffer(raw), (len(raw) + 1) * 2)
+                return len(raw)
+
+            return _get_cls
+
+        cls_map = {
+            10: 'Progman',
+            11: 'Shell_TrayWnd',
+            12: 'Chrome_WidgetWin_1',
+            13: 'WallpaperChildWindow',
+        }
+        ancestor_map = {13: 10}
+        with patch.object(media.bg.user32, 'GetClassNameW', side_effect=make_get_cls(cls_map)), \
+                patch.object(media.bg.user32, 'GetAncestor', side_effect=lambda h, f: ancestor_map.get(int(h), int(h))):
+            self.assertTrue(media._is_empty_desktop_foreground(0))
+            self.assertTrue(media._is_empty_desktop_foreground(10))
+            self.assertTrue(media._is_empty_desktop_foreground(11))
+            self.assertTrue(media._is_empty_desktop_foreground(13))
+            self.assertFalse(media._is_empty_desktop_foreground(12))
+
+        ready = dict(edit=Node(Name='A'), value='\ufffc', send_xy=(1, 2), send_button=Node(IsEnabled=True))
+        cleared = dict(edit=Node(Name='A'), value='', send_xy=(1, 2), send_button=Node(IsEnabled=False))
+        with patch.object(media.bg, 'user32') as u:
+            u.GetForegroundWindow.return_value = 42
+            u.IsWindowVisible.return_value = True
+            u.IsIconic.return_value = False
+            sender = Mock(hwnd=42, original_fg=10, empty_desktop=True)
+            sender.watch = Node(
+                changed=True,
+                started_input=10,
+                user_takeover=True,
+                user_input=True,
+                active_user_takeover=False,
+                active_input=False,
+            )
+            media.check_window(sender)
+            with patch.object(media.bg, 'read_ui', side_effect=[ready, cleared]), \
+                    patch.object(media.time, 'sleep'):
+                media.submit_image(sender, 'A')
+            self.assertEqual(
+                [c.args for c in sender._post.call_args_list],
+                [
+                    (media.bg.WM_SETFOCUS, 0, 0),
+                    (0x0100, 0x0D, 0x001C0001),
+                    (0x0101, 0x0D, 0xC01C0001),
+                    (media.bg.WM_KILLFOCUS, 0, 0),
+                ],
+            )
+
+            for bad_watch in (
+                Node(changed=True, started_input=10, active_user_takeover=False, active_input=True),
+                Node(changed=True, started_input=10, active_user_takeover=True, active_input=False),
+                Node(changed=True, started_input=10, user_takeover=False, user_input=True),
+                Node(changed=True, started_input=10, user_takeover=True, user_input=False),
+                Node(changed=True, started_input=None, user_takeover=False, user_input=False),
+            ):
+                blocked = Mock(hwnd=42, original_fg=10, empty_desktop=True, watch=bad_watch)
+                with self.assertRaises(ValueError):
+                    media.check_window(blocked)
+                with patch.object(media.bg, 'read_ui', return_value=ready):
+                    with self.assertRaises(ValueError):
+                        media.submit_image(blocked, 'A')
+                blocked._post.assert_not_called()
+
+            non_empty = Mock(
+                hwnd=42,
+                original_fg=12,
+                empty_desktop=False,
+                watch=Node(changed=True, started_input=10, user_takeover=False, user_input=False),
+            )
+            with self.assertRaises(ValueError):
+                media.check_window(non_empty)
+
+    def test_foreground_is_fullscreen_ignores_explorer_desktop_shell_windows(self):
+        import ctypes
+        import window_mixin
+
+        state = {'hwnd': 10, 'proc': 'explorer.exe', 'cls': 'Progman', 'style': 0, 'ex_style': 0, 'root': 10}
+        cls_by_hwnd = {10: 'Progman', 20: 'Progman'}
+
+        win32gui = types.ModuleType('win32gui')
+        win32gui.GetForegroundWindow = lambda: state['hwnd']
+        win32gui.GetClassName = lambda h: state['cls'] if h == state['hwnd'] else cls_by_hwnd.get(h, '')
+        win32gui.GetWindowLong = lambda _h, idx: state['ex_style'] if idx == -20 else state['style']
+        win32gui.GetWindowRect = lambda _h: (0, 0, 1920, 1080)
+
+        win32con = types.ModuleType('win32con')
+        win32con.GWL_STYLE = -16
+        win32con.GWL_EXSTYLE = -20
+        win32con.WS_CAPTION = 0x00C00000
+        win32con.WS_THICKFRAME = 0x00040000
+
+        win32process = types.ModuleType('win32process')
+        win32process.GetWindowThreadProcessId = lambda _h: (1, 100)
+
+        psutil = types.ModuleType('psutil')
+        psutil.Process = lambda _pid: Node(name=lambda: state['proc'])
+
+        def fake_get_mon_info(_hmon, mi_ptr):
+            mi = ctypes.cast(mi_ptr, ctypes.POINTER(ctypes.c_long * 10)).contents
+            # cbSize(0), rcMonitor(1..4), rcWork(5..8), dwFlags(9)
+            mi[1], mi[2], mi[3], mi[4] = 0, 0, 1920, 1080
+            return 1
+
+        fake_u32 = Node(
+            MonitorFromWindow=lambda _h, _f: 1,
+            GetMonitorInfoW=fake_get_mon_info,
+            GetAncestor=lambda h, _f: state['root'],
+        )
+        fake_windll = Node(user32=fake_u32)
+        mixin = window_mixin.WindowMixin()
+
+        with patch.dict(sys.modules, {
+            'win32gui': win32gui,
+            'win32con': win32con,
+            'win32process': win32process,
+            'psutil': psutil,
+        }), patch.object(ctypes, 'windll', fake_windll, create=True):
+            for cls in ('Progman', 'WorkerW', 'Shell_TrayWnd', 'Shell_SecondaryTrayWnd'):
+                state.update(proc='explorer.exe', cls=cls, style=0, ex_style=0, root=10)
+                self.assertFalse(mixin.foreground_is_fullscreen())
+            # Wallpaper Engine 动态壁纸窗口
+            state.update(proc='wallpaper64.exe', cls='WPEDesktopDX11Window', style=0, ex_style=0, root=10)
+            self.assertFalse(mixin.foreground_is_fullscreen())
+            # 未知进程但挂在桌面壳下的子窗口
+            state.update(proc='custombg.exe', cls='RenderView', style=0, ex_style=0, root=20)
+            self.assertFalse(mixin.foreground_is_fullscreen())
+            # WS_EX_TOOLWINDOW / WS_EX_NOACTIVATE 全屏浮层
+            for ex in (0x00000080, 0x08000000):
+                state.update(proc='overlay.exe', cls='FloatingOverlay', style=0, ex_style=ex, root=10)
+                self.assertFalse(mixin.foreground_is_fullscreen())
+            # 真正的无边框全屏游戏仍判为 True
+            state.update(proc='game.exe', cls='UnityWndClass', style=0, ex_style=0, root=10)
+            self.assertTrue(mixin.foreground_is_fullscreen())

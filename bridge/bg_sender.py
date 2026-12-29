@@ -205,6 +205,14 @@ user32.IsWindow.argtypes = [wintypes.HWND]
 user32.IsWindow.restype = wintypes.BOOL
 user32.IsIconic.argtypes = [wintypes.HWND]
 user32.IsIconic.restype = wintypes.BOOL
+user32.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+user32.GetClassNameW.restype = ctypes.c_int
+user32.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
+user32.GetAncestor.restype = wintypes.HWND
+user32.GetCursorPos.argtypes = [ctypes.POINTER(wintypes.POINT)]
+user32.GetCursorPos.restype = wintypes.BOOL
+user32.GetAsyncKeyState.argtypes = [ctypes.c_int]
+user32.GetAsyncKeyState.restype = ctypes.c_short
 
 
 class _LastInputInfo(ctypes.Structure):
@@ -220,6 +228,35 @@ def _last_input_tick():
     try:
         return info.dwTime if user32.GetLastInputInfo(ctypes.byref(info)) else None
     except AttributeError:  # headless test doubles do not implement this API
+        return None
+
+
+def _cursor_pos():
+    pt = wintypes.POINT()
+    try:
+        return (int(pt.x), int(pt.y)) if user32.GetCursorPos(ctypes.byref(pt)) else None
+    except Exception:
+        return None
+
+
+def _any_input_key_down(*, mouse_only=False):
+    """检测当前是否有鼠标键或键盘键按下；API 不可用时返回 None（保守按有输入处理）。"""
+    try:
+        get_key = user32.GetAsyncKeyState
+    except AttributeError:
+        return None
+    vks = (0x01, 0x02, 0x04, 0x05, 0x06) if mouse_only else (
+        0x01, 0x02, 0x04, 0x05, 0x06, *range(0x08, 0xFF)
+    )
+    try:
+        for vk in vks:
+            state = get_key(vk)
+            if not isinstance(state, int):
+                return None
+            if state & 0x8000:
+                return True
+        return False
+    except Exception:
         return None
 
 
@@ -1350,6 +1387,10 @@ class _ForegroundWatch:
         self.started_input = None
         self.last_input = None
         self.takeover = False
+        self.active_input = False
+        self.active_takeover = False
+        self.ignore_pointer_only = False
+        self._last_cursor = None
         self.lock = threading.Lock()
         self._changed_debounce = max(0.0, float(changed_debounce))
         self._fg_since = None
@@ -1357,6 +1398,7 @@ class _ForegroundWatch:
     def start(self):
         self.started_input = _last_input_tick()
         self.last_input = self.started_input
+        self._last_cursor = _cursor_pos()
         if _foreground_hwnd() == self.hwnd:
             self.changed = True
             self._fg_since = time.monotonic()
@@ -1371,11 +1413,30 @@ class _ForegroundWatch:
         with self.lock:
             foreground = _foreground_hwnd() == self.hwnd
             tick = _last_input_tick()
+            cursor = _cursor_pos()
             previous = self.last_input if self.last_input is not None else self.started_input
             if tick is not None and previous is not None and tick != previous:
                 self.user_input = True
                 if foreground:
                     self.takeover = True
+                # 仅在光标确实移动且没有任何键按下时视作纯鼠标晃动，避免空桌面发图误判接管。
+                key_down = _any_input_key_down()
+                pointer_only = (
+                    cursor is not None
+                    and self._last_cursor is not None
+                    and cursor != self._last_cursor
+                    and key_down is False
+                )
+                if not pointer_only:
+                    self.active_input = True
+                    if foreground:
+                        self.active_takeover = True
+            if (self.ignore_pointer_only and foreground and not self.active_takeover
+                    and _any_input_key_down(mouse_only=True) is True):
+                self.active_input = True
+                self.active_takeover = True
+            if cursor is not None:
+                self._last_cursor = cursor
             self.last_input = tick
             if foreground:
                 now = time.monotonic()
@@ -1383,6 +1444,7 @@ class _ForegroundWatch:
                     self._fg_since = now
                 if tick is None or self.started_input is None:
                     self.takeover = True
+                    self.active_takeover = True
                 # 过滤关闭 Qt 浮层菜单等产生的数毫秒瞬时闪焦；持续停在前台或伴随输入才锁存 changed。
                 if (self._changed_debounce <= 0.0
                         or (now - self._fg_since) >= self._changed_debounce
@@ -1396,6 +1458,11 @@ class _ForegroundWatch:
     def user_takeover(self):
         # Check synchronously too, so a last-moment click cannot race the poller.
         return self._observe()
+
+    @property
+    def active_user_takeover(self):
+        self._observe()
+        return self.active_takeover
 
     def close(self):
         self.stop.set()
@@ -1503,9 +1570,11 @@ def _restore_minimized(hwnd, recover_chat_page=False):
         yield watch
     finally:
         watch.close()
-        if watch.user_takeover:
+        user_took_over = watch.active_user_takeover if watch.ignore_pointer_only else watch.user_takeover
+        has_user_input = watch.active_input if watch.ignore_pointer_only else watch.user_input
+        if user_took_over:
             _schedule_deferred_chat_restore(hwnd)
-        if (recover_chat_page and watch.changed and not watch.user_takeover
+        if (recover_chat_page and watch.changed and not user_took_over
                 and watch.started_input is not None and user32.IsWindow(hwnd)
                 and getattr(user32, "IsWindowVisible", lambda _hwnd: True)(hwnd)
                 and not user32.IsIconic(hwnd)):
@@ -1514,19 +1583,21 @@ def _restore_minimized(hwnd, recover_chat_page=False):
                     WeChatSender(hwnd), read_ui(hwnd), watch)
             except Exception:
                 pass
-        # UIA 可能短暂激活微信。仅在没有用户输入时恢复原窗口状态。
-        if (watch.minimize_on_exit and watch.changed and not watch.user_takeover
-                and before and before != hwnd and _foreground_hwnd() == hwnd):
+        # UIA / 弹出菜单关闭可能被动激活微信。仅在没有用户接管时恢复原窗口状态。
+        current_fg = _foreground_hwnd() if not user_took_over else 0
+        if (watch.minimize_on_exit and not user_took_over
+                and before != hwnd and current_fg == hwnd):
             if minimized:
-                user32.ShowWindowAsync(hwnd, 6)
-            elif user32.IsWindow(before):
+                if watch.changed or (watch.started_input is not None and not has_user_input):
+                    user32.ShowWindowAsync(hwnd, 6)
+            elif watch.changed and before and user32.IsWindow(before):
                 try:
                     user32.SetForegroundWindow(before)
                 except Exception:
                     pass
         # 用户已经接管窗口时，不能把正在操作的微信收走。
-        if (watch.minimize_on_exit and minimized and not watch.user_takeover
-                and before and before != hwnd and _foreground_hwnd() == before
+        if (watch.minimize_on_exit and minimized and not user_took_over
+                and before != hwnd and current_fg != hwnd
                 and user32.IsWindowVisible(hwnd) and not user32.IsIconic(hwnd)):
             user32.ShowWindow(hwnd, 6)  # SW_MINIMIZE
 
