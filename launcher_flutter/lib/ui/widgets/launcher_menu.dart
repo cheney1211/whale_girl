@@ -145,6 +145,10 @@ class _LauncherMenuState<T> extends State<LauncherMenu<T>> {
   Widget build(BuildContext context) {
     final theme = LauncherTheme.of(context);
     final enabled = widget.enabled && widget.items.isNotEmpty;
+    final isDark = theme.colors.bg.computeLuminance() < 0.5;
+    final softHover = isDark
+        ? Colors.white.withValues(alpha: 0.06)
+        : Colors.black.withValues(alpha: 0.04);
     final button = Material(
       color: Colors.transparent,
       textStyle: DefaultTextStyle.of(context).style,
@@ -154,7 +158,7 @@ class _LauncherMenuState<T> extends State<LauncherMenu<T>> {
       ),
       child: InkWell(
         borderRadius: BorderRadius.circular(theme.tokens.dropdownRadius),
-        hoverColor: theme.colors.hover,
+        hoverColor: softHover,
         focusColor: theme.colors.accentSoft,
         onTap: enabled ? _show : null,
         child: Semantics(button: true, expanded: _open, child: widget.child),
@@ -197,7 +201,9 @@ class _LauncherMenuRow extends StatelessWidget {
                 Scrollable.ensureVisible(context, alignment: .5);
               }
             },
-            hoverColor: c.hover,
+            hoverColor: c.bg.computeLuminance() < 0.5
+                ? Colors.white.withValues(alpha: 0.06)
+                : Colors.black.withValues(alpha: 0.04),
             focusColor: c.accent.withValues(alpha: .10),
             borderRadius: radius,
             child: Padding(

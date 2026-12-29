@@ -1,23 +1,33 @@
 {
   "schema": 1,
-  "manifest_version": 6,
-  "updated_at": "2026-12-25T13:50:22.955Z",
+  "manifest_version": 7,
+  "updated_at": "2026-12-29T19:40:00.000Z",
   "kill": false,
   "config": {
     "popups_enabled": true,
-    "max_popups_per_launch": 1,
+    "max_popups_per_launch": 2,
     "popup_delay_ms": 1200
   },
   "announcements": [
     {
-      "id": "2026-12-main-repository-restored-startup",
-      "title": "鲸鲸主仓库已恢复，感谢大家一路支持",
-      "body": "大家好，我是鲸鲸的开发者 Banan1cee。鲸鲸原来的 GitHub 主仓库已经恢复访问了。以后，新版本下载、问题反馈和代码贡献都会回到这里。\n\n仓库打不开的那段时间，谢谢大家一路跟到临时仓库，帮忙测试、发日志、给新人答疑，也谢谢继续提交修复和建议的朋友。正是这些具体的帮忙，让鲸鲸在搬家的这段时间还能继续更新。\n\n现在终于能在原来的仓库和大家见面了。接下来的更新，我们老地方见！ 🐋\n\n打开鲸鲸 GitHub 主仓库\nhttps://github.com/Banan1cee/whale_girl",
+      "id": "2026-12-personal-fork-notice",
+      "title": "独立修改版说明（非原仓库官方版本）",
+      "body": "当前运行的是个人基于开源项目鲸鲸（Banan1cee/whale_girl）自行修改并独立维护的版本，并非原仓库官方发行版。\n\n本版本的更新检查与公告均指向当前维护仓库（cheney1211/whale_girl），使用中遇到问题请勿向原仓库反馈。\n\n插件市场仍保持兼容社区插件仓库；如需查阅原作者的使用教程，可点击侧边栏「原作者官网/教程」。",
       "level": "info",
       "action": "open_url",
-      "priority": 10,
-      "published_at": "2026-12-25T11:52:28.457Z",
-      "url": "https://github.com/Banan1cee/whale_girl",
+      "priority": 20,
+      "published_at": "2026-12-29T19:40:00.000Z",
+      "url": "https://github.com/cheney1211/whale_girl",
+      "min_version": "4.2.0"
+    },
+    {
+      "id": "2026-12-wechat-compatibility-notice",
+      "title": "微信 4.x 兼容性与桥接异常处理提醒",
+      "body": "本程序通过系统 UIA 与窗口消息接入微信 4.2+，微信客户端升级或系统权限变化时可能影响识别与后台发送。\n\n如更新后出现微信无法桥接、无法收发消息或语音/图片发送异常，请先重启电脑，并确认微信与本程序均以普通用户权限运行（不要混用管理员权限）。也可在「微信桥接」页切换发送模式或查看诊断日志排查。",
+      "level": "warn",
+      "action": "none",
+      "priority": 15,
+      "published_at": "2026-12-29T19:40:00.000Z",
       "min_version": "4.2.0"
     }
   ]

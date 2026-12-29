@@ -46,6 +46,13 @@ ThemeData buildLauncherTheme(
       'Noto Sans CJK SC'
     ],
   );
+  final isDark = base.brightness == Brightness.dark;
+  final softHover = isDark
+      ? Colors.white.withValues(alpha: 0.07)
+      : Colors.black.withValues(alpha: 0.045);
+  final softHighlight = isDark
+      ? Colors.white.withValues(alpha: 0.11)
+      : Colors.black.withValues(alpha: 0.08);
   return base.copyWith(
     colorScheme: ColorScheme.fromSeed(
       seedColor: c.accent,
@@ -146,8 +153,9 @@ ThemeData buildLauncherTheme(
       strokeWidth: tokens.progressThickness,
     ),
     splashFactory: NoSplash.splashFactory,
-    highlightColor: Colors.transparent,
-    hoverColor: c.hover,
+    splashColor: Colors.transparent,
+    highlightColor: softHighlight,
+    hoverColor: softHover,
     scrollbarTheme: ScrollbarThemeData(
       thumbColor: WidgetStatePropertyAll<Color>(c.scrollThumb),
       trackColor: WidgetStatePropertyAll<Color>(Colors.transparent),
@@ -177,6 +185,19 @@ ThemeData buildLauncherTheme(
       minimumSize: Size(0, tokens.buttonHeight),
       shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(tokens.buttonRadius)),
+    ).copyWith(
+      overlayColor: WidgetStateProperty.resolveWith<Color?>((states) {
+        if (states.contains(WidgetState.pressed)) {
+          return Colors.black.withValues(alpha: 0.12);
+        }
+        if (states.contains(WidgetState.hovered)) {
+          return (c.primaryBg.computeLuminance() > 0.5
+                  ? c.accent
+                  : Colors.white)
+              .withValues(alpha: 0.12);
+        }
+        return null;
+      }),
     )),
     outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
@@ -185,6 +206,12 @@ ThemeData buildLauncherTheme(
       shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(tokens.buttonRadius)),
       side: BorderSide(color: c.line),
+    ).copyWith(
+      overlayColor: WidgetStateProperty.resolveWith<Color?>((states) {
+        if (states.contains(WidgetState.pressed)) return softHighlight;
+        if (states.contains(WidgetState.hovered)) return softHover;
+        return null;
+      }),
     )),
     textButtonTheme: TextButtonThemeData(
         style: TextButton.styleFrom(
@@ -192,6 +219,16 @@ ThemeData buildLauncherTheme(
       minimumSize: Size(0, tokens.buttonHeight),
       shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(tokens.buttonRadius)),
+    ).copyWith(
+      overlayColor: WidgetStateProperty.resolveWith<Color?>((states) {
+        if (states.contains(WidgetState.pressed)) {
+          return c.accent.withValues(alpha: 0.16);
+        }
+        if (states.contains(WidgetState.hovered)) {
+          return c.accent.withValues(alpha: 0.09);
+        }
+        return null;
+      }),
     )),
     inputDecorationTheme: InputDecorationTheme(
       filled: tokens.inputStyle == 'filled',

@@ -130,36 +130,132 @@ class OfficialPluginBadge extends StatelessWidget {
 }
 
 /// 卡片动作采用 WPF 的 11 号字、10×5 内边距，避免默认按钮撑开卡片。
-class MarketAction extends StatelessWidget {
+class MarketAction extends StatefulWidget {
   const MarketAction(this.label,
       {super.key, this.onPressed, this.primary = false});
   final String label;
   final VoidCallback? onPressed;
   final bool primary;
+
+  @override
+  State<MarketAction> createState() => _MarketActionState();
+}
+
+class _MarketActionState extends State<MarketAction> {
+  bool _hovered = false;
+  bool _pressed = false;
+  bool _focused = false;
+
+  @override
+  void didUpdateWidget(covariant MarketAction oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.onPressed == null && (_hovered || _pressed)) {
+      _hovered = false;
+      _pressed = false;
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final colors = LauncherTheme.of(context).colors;
+    final enabled = widget.onPressed != null;
+    final isDark = colors.bg.computeLuminance() < 0.5;
+    final radius = BorderRadius.circular(10);
+    final baseBg = widget.primary ? colors.primaryBg : colors.ghostBg;
+    Color bg;
+    if (!enabled) {
+      bg = baseBg;
+    } else if (widget.primary) {
+      if (_pressed) {
+        bg = Color.lerp(baseBg, Colors.black, 0.14) ?? baseBg;
+      } else if (_hovered) {
+        bg = baseBg.computeLuminance() > 0.85
+            ? (Color.lerp(baseBg, colors.accent, 0.14) ?? baseBg)
+            : (Color.lerp(baseBg, Colors.white, 0.12) ?? baseBg);
+      } else {
+        bg = baseBg;
+      }
+    } else {
+      if (_pressed) {
+        bg = Color.alphaBlend(
+          (isDark ? Colors.white : Colors.black)
+              .withValues(alpha: isDark ? 0.10 : 0.07),
+          baseBg,
+        );
+      } else if (_hovered) {
+        bg = Color.alphaBlend(
+          (isDark ? Colors.white : colors.accent)
+              .withValues(alpha: isDark ? 0.06 : 0.05),
+          baseBg,
+        );
+      } else {
+        bg = baseBg;
+      }
+    }
+    final borderColor = _focused && enabled
+        ? colors.accent
+        : widget.primary
+            ? (_hovered && enabled
+                ? (baseBg.computeLuminance() > 0.6
+                    ? colors.accent.withValues(alpha: 0.45)
+                    : Colors.white.withValues(alpha: 0.24))
+                : baseBg)
+            : (_hovered && enabled
+                ? (Color.lerp(colors.line, colors.accent, 0.45) ?? colors.line)
+                : colors.line);
+    final fg = widget.primary
+        ? colors.primaryFg
+        : (enabled && (_hovered || _pressed) ? colors.text : colors.text2);
+    final shadows = widget.primary && enabled && !_pressed
+        ? <BoxShadow>[
+            BoxShadow(
+              color: (isDark ? colors.accent : colors.primaryBg)
+                  .withValues(alpha: _hovered ? 0.24 : 0.12),
+              blurRadius: _hovered ? 10 : 4,
+              offset: Offset(0, _hovered ? 2 : 1),
+            ),
+          ]
+        : const <BoxShadow>[];
+
     return Opacity(
-        opacity: onPressed == null ? .43 : 1,
+      opacity: enabled ? 1 : .43,
+      child: AnimatedScale(
+        scale: enabled && _pressed ? 0.97 : 1.0,
+        duration: const Duration(milliseconds: 90),
+        curve: Curves.easeOutCubic,
         child: Material(
-          color: primary ? colors.primaryBg : colors.ghostBg,
-          borderRadius: BorderRadius.circular(10),
+          color: Colors.transparent,
+          borderRadius: radius,
           child: InkWell(
-            onTap: onPressed,
-            borderRadius: BorderRadius.circular(10),
-            child: Container(
+            onTap: widget.onPressed,
+            onHover:
+                enabled ? (value) => setState(() => _hovered = value) : null,
+            onHighlightChanged:
+                enabled ? (value) => setState(() => _pressed = value) : null,
+            onFocusChange: (value) => setState(() => _focused = value),
+            borderRadius: radius,
+            hoverColor: Colors.transparent,
+            splashColor: Colors.transparent,
+            highlightColor: Colors.transparent,
+            focusColor: Colors.transparent,
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 130),
+              curve: Curves.easeOutCubic,
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
               decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(10),
-                border:
-                    Border.all(color: primary ? colors.primaryBg : colors.line),
+                color: bg,
+                borderRadius: radius,
+                border: Border.all(color: borderColor),
+                boxShadow: shadows,
               ),
-              child: Text(label,
-                  style: TextStyle(
-                      fontSize: 11,
-                      color: primary ? colors.primaryFg : colors.text2)),
+              child: Text(
+                widget.label,
+                style: TextStyle(fontSize: 11, color: fg),
+              ),
             ),
           ),
-        ));
+        ),
+      ),
+    );
   }
 }

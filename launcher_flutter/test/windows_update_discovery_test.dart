@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -35,40 +34,40 @@ class _LocalClient implements HttpClient {
 }
 
 void main() {
-  test('官网目录同步滞后时，Windows 检查更新仍发现主仓库的新版本', () async {
+  test('Windows 检查更新仅查询当前维护仓库且按清单序号选择新版', () async {
     final dir = await Directory.systemTemp.createTemp('whale-update-source-');
     addTearDown(() => dir.delete(recursive: true));
     await File('${dir.path}/package.json').writeAsString('{"updateEpoch":1}');
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     addTearDown(() => server.close(force: true));
+    final requested = <String>[];
     server.listen((request) async {
-      const release = '/github.com/Banan1cee/whale_girl/releases';
+      requested.add(request.uri.path);
+      const release = '/github.com/cheney1211/whale_girl/releases';
       switch (request.uri.path) {
-        case '/wgirl.zyyc.cc/updates/windows.json':
-          request.response.write(jsonEncode({
-            'platform': 'windows',
-            'latest': '4.6.4',
-            'tag': 'windows-v4.6.4',
-            'files': ['whale-girl-4.6.4-setup.exe'],
-          }));
-        case '$release/download/windows-v4.6.4/release-manifest.json':
-        case '/raw.githubusercontent.com/Banan1cee/whale_girl/main/release-manifest.json':
+        case '/raw.githubusercontent.com/cheney1211/whale_girl/main/release-manifest.json':
           request.response
-              .write('{"latest":"4.6.4","epoch":1,"manifest_version":29}');
+              .write('{"latest":"4.9.3","epoch":1,"manifest_version":29}');
         case '$release/latest/download/release-manifest.json':
           request.response
-              .write('{"latest":"4.9.3","epoch":1,"manifest_version":30}');
+              .write('{"latest":"4.10.0","epoch":1,"manifest_version":30}');
         default:
           request.response.statusCode = 404;
       }
       await request.response.close();
     });
     final result = await HttpOverrides.runWithHttpOverrides(
-      () => LauncherUpdate.check(dir.path, '4.6.4'),
+      () => LauncherUpdate.check(dir.path, '4.9.3'),
       _LocalRoutes(server.port),
     );
     expect(result.hasUpdate, isTrue);
-    expect(result.release?.version, '4.9.3');
+    expect(result.release?.version, '4.10.0');
     expect(result.release?.manifestVersion, 30);
+    expect(
+      requested.any((path) =>
+          path.contains('Banan1cee') || path.contains('wgirl.zyyc.cc')),
+      isFalse,
+      reason: '切换仓库后不应再请求原仓库或原官网更新清单',
+    );
   }, skip: !Platform.isWindows);
 }
