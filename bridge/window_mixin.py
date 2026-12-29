@@ -44,13 +44,41 @@ class WindowMixin:
             name = psutil.Process(pid).name().lower()
             if name.startswith('weixin'):
                 return False
+            if name in (
+                'wallpaper32.exe', 'wallpaper64.exe', 'webwallpaper32.exe',
+                'lively.exe', 'rainmeter.exe',
+                'textinputhost.exe', 'shellexperiencehost.exe',
+                'startmenuexperiencehost.exe', 'searchhost.exe',
+            ):
+                return False
+            get_cls = getattr(win32gui, 'GetClassName', lambda _h: '')
+            cls = (get_cls(h) or '').strip()
+            shell_classes = (
+                'Progman', 'WorkerW', 'Shell_TrayWnd', 'Shell_SecondaryTrayWnd',
+                'WPEDesktopDX11Window',
+            )
+            if cls in shell_classes:
+                return False
+            user32 = ctypes.windll.user32
+            get_ancestor = getattr(user32, 'GetAncestor', None)
+            if get_ancestor is not None:
+                try:
+                    root = get_ancestor(h, 2)  # GA_ROOT
+                    if isinstance(root, int) and root and root != h:
+                        if (get_cls(root) or '').strip() in shell_classes:
+                            return False
+                except Exception:
+                    pass
+            ex_style = win32gui.GetWindowLong(h, getattr(win32con, 'GWL_EXSTYLE', -20))
+            if isinstance(ex_style, int) and (ex_style & (0x00000080 | 0x08000000)):
+                # WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE：桌面/小组件/动态壁纸/输入法浮层不是全屏游戏或视频。
+                return False
             style = win32gui.GetWindowLong(h, win32con.GWL_STYLE)
             if style & win32con.WS_CAPTION and style & win32con.WS_THICKFRAME:
                 return False
 
             class _MONITORINFO(ctypes.Structure):
                 _fields_ = [('cbSize', wt.DWORD), ('rcMonitor', wt.RECT), ('rcWork', wt.RECT), ('dwFlags', wt.DWORD)]
-            user32 = ctypes.windll.user32
             mi = _MONITORINFO()
             mi.cbSize = ctypes.sizeof(_MONITORINFO)
             hmon = user32.MonitorFromWindow(h, 2)

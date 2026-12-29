@@ -128,7 +128,7 @@ def restore_tray(hwnd):
     if gui.IsWindowVisible(hwnd):
         return False
     before = gui.GetForegroundWindow()
-    if not task or not before or before == hwnd:
+    if not task or before == hwnd:
         return False
     pid = owner(hwnd)[1]
     shell = {task}
@@ -152,7 +152,8 @@ def restore_tray(hwnd):
         icon = tray_icon(bar) or taskbar_button(bar)
         if not icon:
             expand, = [n for n in bar if n.AutomationId == 'SystemTrayIcon'
-                       and '隐藏的图标' in n.Name and not n.IsOffscreen]
+                       and ('隐藏的图标' in n.Name or 'hidden icons' in str(n.Name).lower())
+                       and not n.IsOffscreen]
             expand.GetInvokePattern().Invoke()
             expanded = True
             for _ in range(15):
@@ -163,7 +164,11 @@ def restore_tray(hwnd):
                     icon = tray_icon(nodes(overflow))
                     if icon:
                         break
-        if not icon or gui.GetForegroundWindow() not in shell | {before} or gui.IsWindowVisible(hwnd):
+        cur_fg = gui.GetForegroundWindow()
+        allowed_fg = shell | ({before} if before else {0})
+        if (not icon
+                or (cur_fg not in allowed_fg and not _is_empty_desktop_foreground(cur_fg))
+                or gui.IsWindowVisible(hwnd)):
             return False
         # 托盘图标不提供账号 ID，多主窗时无法把唯一图标归到绑定账号。
         others = []
@@ -294,13 +299,79 @@ def record(sender, chat, start, play, cancelled):
                 pass
 
 
+_DESKTOP_SHELL_CLASSES = frozenset({
+    'Progman',
+    'WorkerW',
+    'Shell_TrayWnd',
+    'Shell_SecondaryTrayWnd',
+    'WPEDesktopDX11Window',
+})
+
+
+def _window_class_name(hwnd):
+    hwnd = int(hwnd or 0)
+    if not hwnd:
+        return ''
+    try:
+        get_cls = getattr(bg.user32, 'GetClassNameW', None)
+        if get_cls is None:
+            return ''
+        buf = ctypes.create_unicode_buffer(128)
+        n = get_cls(hwnd, buf, 128)
+        if isinstance(n, int) and n > 0:
+            return buf.value
+    except Exception:
+        pass
+    return ''
+
+
+def _is_empty_desktop_foreground(fg_hwnd):
+    """桌面无其他打开窗口时，GetForegroundWindow() 为 0、桌面/任务栏壳窗口或挂在桌面下的壁纸窗口。"""
+    fg_hwnd = int(fg_hwnd or 0)
+    if not fg_hwnd:
+        return True
+    if _window_class_name(fg_hwnd) in _DESKTOP_SHELL_CLASSES:
+        return True
+    try:
+        get_ancestor = getattr(bg.user32, 'GetAncestor', None)
+        if get_ancestor is not None:
+            root = get_ancestor(fg_hwnd, 2)
+            if isinstance(root, int) and root and root != fg_hwnd:
+                if _window_class_name(root) in _DESKTOP_SHELL_CLASSES:
+                    return True
+    except Exception:
+        pass
+    return False
+
+
+def _passive_empty_desktop_foreground(sender):
+    """空桌面下系统可能被动把刚恢复的微信置为唯一前台；仅在确认全程零主动用户输入时放行（忽略纯晃鼠标）。"""
+    if not getattr(sender, 'empty_desktop', False):
+        return False
+    watch = getattr(sender, 'watch', None)
+    if watch is None or getattr(watch, 'started_input', None) is None:
+        return False
+    if hasattr(watch, 'active_user_takeover') and hasattr(watch, 'active_input'):
+        # 访问 active_user_takeover 会同步采样一次 _observe()，消除最后一刻点击/按键竞态。
+        if getattr(watch, 'active_user_takeover', True):
+            return False
+        return not bool(getattr(watch, 'active_input', True))
+    # 兼容仅提供 user_takeover / user_input 的测试替身。
+    if getattr(watch, 'user_takeover', True):
+        return False
+    return not bool(getattr(watch, 'user_input', True))
+
+
 def check_window(sender, *, allow_transient=False):
     u = bg.user32
     changed = bool(sender.watch.changed)
     visible = bool(u.IsWindowVisible(sender.hwnd))
     iconic = bool(u.IsIconic(sender.hwnd))
     fg_self = bool(u.GetForegroundWindow() == sender.hwnd)
-    if (not allow_transient and changed) or not visible or iconic or fg_self:
+    passive_empty_fg = _passive_empty_desktop_foreground(sender) if (fg_self or (not allow_transient and changed)) else False
+    if (not visible or iconic
+            or (fg_self and not passive_empty_fg)
+            or (not allow_transient and changed and not passive_empty_fg)):
         raise ValueError(
             '后台窗口状态发生变化(changed=%s,visible=%s,iconic=%s,fg=%s)'
             % (changed, visible, iconic, fg_self)
@@ -315,14 +386,13 @@ def session(hwnd, unhide=True):
         sender.original_fg = u.GetForegroundWindow()
         if sender.original_fg == hwnd:
             raise ValueError('需要后台窗口')
-        tray_restored = False
+        sender.empty_desktop = _is_empty_desktop_foreground(sender.original_fg)
+        if sender.empty_desktop:
+            watch.ignore_pointer_only = True
         if not u.IsWindowVisible(hwnd):
             if not (unhide and restore_tray(hwnd)):
                 raise ValueError('无法从托盘恢复')
-            tray_restored = True
-        if tray_restored:
-            # 托盘唤醒的窗口本身不在任务栏，结束后保持后台显示即可；普通最小化窗口需恢复最小化。
-            watch.minimize_on_exit = False
+        # 托盘唤醒的窗口发完后也自动最小化回任务栏，避免留在空桌面，同时后续发送免再闪屏。
         sender.watch = watch
         watch.start()
         if unhide and u.IsIconic(hwnd):
