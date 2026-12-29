@@ -9,35 +9,29 @@
 <p align="center">내 컴퓨터에서 실행되는 위챗 AI 친구예요. 이야기를 기억하고 어울리는 이모티콘도 보내 줘요.</p>
 
 <p align="center">
-  <a href="https://github.com/Banan1cee/whale_girl/releases/latest"><img src="https://img.shields.io/github/v/release/Banan1cee/whale_girl" alt="GitHub Release"></a>
-  <a href="https://github.com/Banan1cee/whale_girl/actions/workflows/tests.yml"><img src="https://github.com/Banan1cee/whale_girl/actions/workflows/tests.yml/badge.svg?branch=main" alt="CI"></a>
-  <a href="https://github.com/Banan1cee/whale_girl/stargazers"><img src="https://img.shields.io/github/stars/Banan1cee/whale_girl?style=flat-square&amp;label=Stars" alt="GitHub Stars"></a>
+  <a href="https://github.com/cheney1211/whale_girl/releases"><img src="https://img.shields.io/github/v/release/cheney1211/whale_girl" alt="GitHub Release"></a>
+  <a href="https://github.com/cheney1211/whale_girl/actions/workflows/tests.yml"><img src="https://github.com/cheney1211/whale_girl/actions/workflows/tests.yml/badge.svg?branch=main" alt="CI"></a>
+  <a href="https://github.com/cheney1211/whale_girl/stargazers"><img src="https://img.shields.io/github/stars/cheney1211/whale_girl?style=flat-square&amp;label=Stars" alt="GitHub Stars"></a>
   <a href="../LICENSE"><img src="https://img.shields.io/badge/License-AGPL%20v3-blue.svg" alt="AGPL-3.0-only"></a>
 </p>
 
-<p align="center"><a href="https://github.com/Banan1cee/whale_girl/releases/latest"><strong>Windows용 다운로드</strong></a> · <a href="https://wgirl.zyyc.cc/">홈페이지</a> · <a href="接入微信.md">설정 안내</a> · <a href="https://github.com/Banan1cee/whale_girl/issues">문제 신고</a></p>
+<p align="center"><a href="https://github.com/cheney1211/whale_girl/releases"><strong>Windows용 다운로드</strong></a> · <a href="https://wgirl.zyyc.cc/">원본 프로젝트 홈페이지</a> · <a href="接入微信.md">설정 안내</a> · <a href="https://github.com/cheney1211/whale_girl/issues">문제 신고</a></p>
 
-## 쿠지라짱이 집에 돌아왔어요
+## 개인 수정판 안내
 
-<img align="right" width="166" src="images/readme/thanks.webp" alt="늘 함께해 주셔서 고마워요">
+<img align="right" width="166" src="images/readme/thanks.webp" alt="원본 프로젝트와 기여자에게 감사를 전합니다">
 
-저장소가 열리지 않던 때는 솔직히 마음이 불안했어요. 주소가 바뀌어도 얼마나 많은 분이 쿠지라짱을 다시 찾아 주실지, 이 작은 고래를 계속 함께 키워 주실지 알 수 없었거든요.
+이 저장소는 **AGPL-3.0-only** 오픈소스 프로젝트 **[Banan1cee/whale_girl](https://github.com/Banan1cee/whale_girl)** 을 바탕으로 개인이 수정하고 독립적으로 유지보수하는 포크이며, **원본 저장소의 공식 버전이 아닙니다**.
 
-특히 문제가 생겼을 때 그냥 떠나지 않고 다시 찾아와 알려 주신 분들께 감사드려요. 고쳤다고 생각한 문제도 패치를 설치하고 몇 번씩 시험한 뒤, 스크린샷과 로그를 들고 돌아와 “첫 메시지는 가요. 그런데 조금 지나면 또 멈춰요”라고 알려 주셨죠. 처음 온 분들을 위해 설치 파일을 찾아 주고 설정을 하나씩 도와준 분도, 임시 저장소까지 따라와 코드를 쓰고 PR을 보내 준 분도 계셨어요.
+주요 변경 사항: 위챗 4.2+ 백그라운드 이미지·이모티콘·음성 전송 안정화(빈 바탕화면, 라이브 배경화면, 트레이 최소화, 작업표시줄 반복 클릭 대응), Flutter 실행기 버튼 호버·클릭 상호작용 개선(후원 버튼 제거 및 원본 홈페이지 명시), 업데이트 확인 및 공지 소스를 `cheney1211/whale_girl`로 전환(플러그인 마켓은 `Muzi0336/WG-plugins` 호환 유지).
 
-다들 물고기 한 마리 키워 보고 싶어서 오셨을 텐데, 어느새 저와 함께 그 물고기를 고치고 계셨네요. 그동안 곁을 지켜 주셔서 정말 고맙습니다.
-
-드디어 쿠지라짱을 집에 데려왔어요. 이 저장소를 다시 열 수 있어서 기쁩니다. 무엇보다 여기에서 여러분을 다시 만나서 더 기뻐요.
-
-— Banan1cee
-
-> **기존 저장소가 복구됐어요.** [4.6.3.1](https://github.com/whalegirl12/whale_girl/releases/tag/windows-v4.6.3.1)은 임시 저장소의 마지막 버전이에요. 앞으로 업데이트 확인, 문제 신고, 코드 기여는 [Banan1cee/whale_girl](https://github.com/Banan1cee/whale_girl)에서 해 주세요.
+> **문의 안내:** 이 수정판 사용 중 발생한 문제는 [cheney1211/whale_girl Issues](https://github.com/cheney1211/whale_girl/issues)에 신고해 주세요(원본 저장소에는 제보하지 마세요). 원본 공식 버전과 안내서는 [Banan1cee/whale_girl](https://github.com/Banan1cee/whale_girl) 및 [wgirl.zyyc.cc](https://wgirl.zyyc.cc/)에서 확인할 수 있습니다.
 
 ## 시작하기
 
 Windows 10 또는 11에서 위챗 4.x에 로그인하세요. 처음에는 보조 계정으로 테스트해 보세요. 위챗과 Whale Girl은 같은 권한으로 실행하고, 설치 경로는 `D:\WhaleGirl`처럼 영문과 숫자로 지정하는 것이 좋습니다.
 
-1. [릴리스 페이지](https://github.com/Banan1cee/whale_girl/releases/latest)에서 전체 설치 파일인 `whale-girl-<버전>-setup.exe`를 받아 실행하세요.
+1. 이 저장소의 [릴리스 페이지](https://github.com/cheney1211/whale_girl/releases)에서 전체 설치 파일인 `whale-girl-<버전>-setup.exe`를 받아 실행하세요.
 2. 바탕 화면에서 ‘鲸鲸’을 열고 ‘设置’에서 모델을 선택하세요. 필요한 경우 API 키를 입력합니다.
 3. ‘微信桥接’에서 로그인한 계정을 선택하고 ‘启动’을 누르세요.
 4. ‘状态’에서 코어와 브리지가 모두 실행 중인지 확인하세요. 다른 위챗 계정으로 “안녕!”이라고 보내 보세요.
@@ -45,7 +39,7 @@ Windows 10 또는 11에서 위챗 4.x에 로그인하세요. 처음에는 보조
 
 DeepSeek, GLM, SiliconFlow, Qwen, Doubao, OpenCode와 OpenAI 호환 API를 지원합니다. Ollama 같은 로컬 서비스에서 인증을 요구하지 않으면 키를 비워 두어도 됩니다.
 
-> **이전 버전에서 업데이트하기**　4.6.3 이하에서는 ‘检查更新’을 누르세요. 업데이트가 보이지 않으면 `data/`와 `config.json`을 백업하고 앱을 완전히 종료한 뒤, [전체 설치 파일](https://github.com/Banan1cee/whale_girl/releases/latest)로 기존 폴더에 덮어쓰세요.
+> **원본 버전에서 전환하기**　이전 원본 공식 버전에서 전환하려면 `data/`와 `config.json`을 백업하고 앱을 종료한 뒤, 이 저장소 [릴리스 페이지](https://github.com/cheney1211/whale_girl/releases)의 전체 설치 파일로 덮어쓰세요.
 
 ## 쿠지라짱은 뭘 할 수 있나요?
 
@@ -135,7 +129,7 @@ Linux 버전은 프로세스 관리자, CLI, Flutter와 웹 제어 화면, Xvfb,
 - **사용 방법**　[설정과 관리 명령](设置说明.md) · [캐릭터 설정 공유](人设打包与分享.md) · [위챗 연결과 다중 계정](接入微信.md) · [일기와 문제 해결](日记功能.md) · [모멘트](朋友圈实现.md) · [검색 방식](搜索模块.md)
 - **운영과 개발**　[로그, 백업 및 복구](维护手册.md) · [아키텍처](架构总览.md) · [Linux 설치 및 검증](linux-deployment.md) · [빌드와 서명](打包与签名.md)
 - **플러그인**　[플러그인 제작](插件作者入门.md) · [마켓 규칙](插件市场规范.md) · [플러그인 안전성 검사](插件安全检测.md) · [플러그인 설치](插件下载指南.md)
-- **변경 기록**　[Windows 변경 기록](CHANGELOG.md) · [Linux 변경 기록](linux/CHANGELOG.md) · [Docker 변경 기록](docker/CHANGELOG.md)
+- **변경 기록**　[Windows 변경 기록](CHANGELOG.md)(원본 `4.9.3` 이전 기록: [CHANGELOG-upstream.md](CHANGELOG-upstream.md)) · [Linux 변경 기록](linux/CHANGELOG.md) · [Docker 변경 기록](docker/CHANGELOG.md)
 
 ## 개발
 
@@ -183,10 +177,11 @@ whale-girl/
 
 ## 다운로드 및 서명
 
-[공식 릴리스](https://github.com/Banan1cee/whale_girl/releases/latest)에서 설치 파일과 `SHA256SUMS.txt`를 확인하세요. 아직 배포용 코드 서명이 완료되지 않아 Windows에 ‘알 수 없는 게시자’가 표시될 수 있습니다. [검증 방법](DOWNLOAD.md) · [서명 정책](CODE_SIGNING_POLICY.md)
+이 저장소의 [릴리스 페이지](https://github.com/cheney1211/whale_girl/releases)에서 설치 파일과 `SHA256SUMS.txt`를 확인하세요. 배포용 코드 서명이 적용되지 않아 Windows에 ‘알 수 없는 게시자’가 표시될 수 있습니다. [검증 방법](DOWNLOAD.md) · [서명 정책](CODE_SIGNING_POLICY.md)
 
 ## 감사의 말
 
+- [Banan1cee/whale_girl](https://github.com/Banan1cee/whale_girl)　이 개인 수정판의 기반이 된 원본 프로젝트 ‘Whale Girl’의 제작자 Banan1cee님과 모든 기여자분들께 감사드립니다.
 - 아이콘은 上善无形의 오리지널 캐릭터를 바탕으로 만든 2차 창작물입니다. [저작자 표시](NOTICE.md)
 - [wechatauto-replica](https://github.com/fanyuantaier/wechatauto-replica) (Apache-2.0)　Windows 위챗 4.x 자동화 라이브러리입니다. 고정 버전은 `vendor/wechatauto/`에 있습니다.
 - [wxauto](https://github.com/cluic/wxauto) (Apache-2.0)　자동화 설계와 인터페이스에 영감을 준 프로젝트입니다.

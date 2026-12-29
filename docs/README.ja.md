@@ -9,35 +9,29 @@
 <p align="center">PC で動く WeChat の AI パートナー。おしゃべりも、思い出話も、スタンプ選びも得意です。</p>
 
 <p align="center">
-  <a href="https://github.com/Banan1cee/whale_girl/releases/latest"><img src="https://img.shields.io/github/v/release/Banan1cee/whale_girl" alt="GitHub Release"></a>
-  <a href="https://github.com/Banan1cee/whale_girl/actions/workflows/tests.yml"><img src="https://github.com/Banan1cee/whale_girl/actions/workflows/tests.yml/badge.svg?branch=main" alt="CI"></a>
-  <a href="https://github.com/Banan1cee/whale_girl/stargazers"><img src="https://img.shields.io/github/stars/Banan1cee/whale_girl?style=flat-square&amp;label=Stars" alt="GitHub Stars"></a>
+  <a href="https://github.com/cheney1211/whale_girl/releases"><img src="https://img.shields.io/github/v/release/cheney1211/whale_girl" alt="GitHub Release"></a>
+  <a href="https://github.com/cheney1211/whale_girl/actions/workflows/tests.yml"><img src="https://github.com/cheney1211/whale_girl/actions/workflows/tests.yml/badge.svg?branch=main" alt="CI"></a>
+  <a href="https://github.com/cheney1211/whale_girl/stargazers"><img src="https://img.shields.io/github/stars/cheney1211/whale_girl?style=flat-square&amp;label=Stars" alt="GitHub Stars"></a>
   <a href="../LICENSE"><img src="https://img.shields.io/badge/License-AGPL%20v3-blue.svg" alt="AGPL-3.0-only"></a>
 </p>
 
-<p align="center"><a href="https://github.com/Banan1cee/whale_girl/releases/latest"><strong>Windows 版を入手</strong></a> · <a href="https://wgirl.zyyc.cc/">公式サイト</a> · <a href="接入微信.md">設定ガイド</a> · <a href="https://github.com/Banan1cee/whale_girl/issues">不具合の報告</a></p>
+<p align="center"><a href="https://github.com/cheney1211/whale_girl/releases"><strong>Windows 版を入手</strong></a> · <a href="https://wgirl.zyyc.cc/">元プロジェクト公式サイト</a> · <a href="接入微信.md">設定ガイド</a> · <a href="https://github.com/cheney1211/whale_girl/issues">不具合の報告</a></p>
 
-## 鯨鯨が帰ってきました
+## 個人改修版について
 
-<img align="right" width="166" src="images/readme/thanks.webp" alt="いつもそばにいてくれてありがとう">
+<img align="right" width="166" src="images/readme/thanks.webp" alt="元プロジェクトとコントリビューターへの感謝">
 
-リポジトリにアクセスできなくなったとき、正直、不安でした。引っ越し先まで何人がたどり着けるだろう。この先も一緒に、この小さなクジラの世話をしてくれる人がいるだろうか、と。
+このリポジトリは、**AGPL-3.0-only** オープンソースプロジェクト **[Banan1cee/whale_girl](https://github.com/Banan1cee/whale_girl)** をもとに個人で改修・保守している独立フォークであり、**元リポジトリの公式版ではありません**。
 
-とくにお礼を言いたいのは、不具合に遭っても、もう一度報告に来てくださった皆さんです。直ったと思ったら、パッチを何度も試してくれて、「最初の一通は送れました。でも時間を置くとまた止まります」と、スクリーンショットやログを届けてくれました。初めての人にインストーラーを探してあげたり、設定に付き合ったり、仮のリポジトリまで来てコードを書き、PR を送ってくれた人もいました。
+主な独自変更：WeChat 4.2+ のバックグラウンド画像・スタンプ・音声送信の安定化（空デスクトップ・ライブ壁紙・トレイ常駐・タスクバー連打への対応）、Flutter ランチャーのボタンホバー／押下インタラクション刷新（スポンサーボタン削除・元プロジェクト公式サイト明記）、更新確認とお知らせ取得先の `cheney1211/whale_girl` への切り替え（プラグインマーケットは `Muzi0336/WG-plugins` 互換を維持）。
 
-小さなクジラを育てに来たはずが、いつの間にか一緒に直すところまで手伝ってくれましたね。ずっとそばにいてくれて、本当にありがとう。
-
-やっと鯨鯨を連れて帰れました。この場所をまた開けたこと、そして何より、ここで皆さんにまた会えたことがうれしいです。
-
-— Banan1cee
-
-> **メインリポジトリが復旧しました。** 仮のリポジトリでの最終リリースは [4.6.3.1](https://github.com/whalegirl12/whale_girl/releases/tag/windows-v4.6.3.1) です。今後の更新、不具合の報告、プルリクエストは [Banan1cee/whale_girl](https://github.com/Banan1cee/whale_girl) で受け付けます。
+> **不具合報告について：** 本フォーク固有の問題は [cheney1211/whale_girl Issues](https://github.com/cheney1211/whale_girl/issues) に報告してください（元リポジトリへは報告しないでください）。公式版とガイドは [Banan1cee/whale_girl](https://github.com/Banan1cee/whale_girl) および [wgirl.zyyc.cc](https://wgirl.zyyc.cc/) をご覧ください。
 
 ## はじめに
 
 Windows 10 または 11 で WeChat 4.x にログインします。最初はサブアカウントがおすすめです。WeChat と Whale Girl は同じ権限で起動し、インストール先には `D:\WhaleGirl` などの英数字のパスを選んでください。
 
-1. [リリースページ](https://github.com/Banan1cee/whale_girl/releases/latest)で初回用のフルインストーラー `whale-girl-<バージョン>-setup.exe` をダウンロードし、実行します。
+1. 本リポジトリの [リリースページ](https://github.com/cheney1211/whale_girl/releases)で初回用のフルインストーラー `whale-girl-<バージョン>-setup.exe` をダウンロードし、実行します。
 2. デスクトップの「鲸鲸」を開き、「设置」でモデルを選びます。必要に応じて API キーを入力してください。
 3. 「微信桥接」でログイン済みのアカウントを選び、「启动」を押します。
 4. 「状态」でコアとブリッジが起動したことを確認し、別のアカウントから「こんにちは」と送ってみましょう。
@@ -45,7 +39,7 @@ Windows 10 または 11 で WeChat 4.x にログインします。最初はサ�
 
 DeepSeek、GLM、SiliconFlow、Qwen、Doubao、OpenCode、OpenAI 互換 API に対応しています。Ollama などのローカル環境で認証が不要なら、キーは空欄で構いません。
 
-> **旧バージョンからの更新**　4.6.3 以前では「检查更新」を押してください。更新が表示されない場合は `data/` と `config.json` をバックアップし、アプリを終了してから[フル版](https://github.com/Banan1cee/whale_girl/releases/latest)を同じ場所に上書きインストールします。
+> **元リポジトリ版からの切り替え**　元プロジェクトの公式版から切り替える場合は、`data/` と `config.json` をバックアップし、アプリを終了してから本リポジトリの[リリース版](https://github.com/cheney1211/whale_girl/releases)を上書きインストールしてください。
 
 ## 鯨鯨にできること
 
@@ -135,7 +129,7 @@ Docker と Compose を用意し、`compose.yaml` を含むソースを展開し�
 - **使い方**　[設定と管理コマンド](设置说明.md) · [キャラクター設定の共有](人设打包与分享.md) · [WeChat 接続と複数アカウント](接入微信.md) · [日記とトラブル対応](日记功能.md) · [モーメンツ](朋友圈实现.md) · [検索の仕組み](搜索模块.md)
 - **運用と開発**　[ログ、バックアップ、復旧](维护手册.md) · [アーキテクチャ](架构总览.md) · [Linux の導入と検証](linux-deployment.md) · [ビルドと署名](打包与签名.md)
 - **プラグイン**　[プラグインの作成](插件作者入门.md) · [マーケットの規約](插件市场规范.md) · [プラグインの安全性チェック](插件安全检测.md) · [プラグインの導入](插件下载指南.md)
-- **リリース**　[Windows 更新履歴](CHANGELOG.md) · [Linux 更新履歴](linux/CHANGELOG.md) · [Docker 更新履歴](docker/CHANGELOG.md)
+- **リリース**　[Windows 更新履歴](CHANGELOG.md)（元リポジトリ `4.9.3` 以前は [CHANGELOG-upstream.md](CHANGELOG-upstream.md)） · [Linux 更新履歴](linux/CHANGELOG.md) · [Docker 更新履歴](docker/CHANGELOG.md)
 
 ## 開発
 
@@ -183,10 +177,11 @@ whale-girl/
 
 ## ダウンロードと署名
 
-[公式リリース](https://github.com/Banan1cee/whale_girl/releases/latest)の添付ファイルと `SHA256SUMS.txt` を確認してください。製品用の署名がまだないため、Windows で「不明な発行元」と表示されることがあります。[検証手順](DOWNLOAD.md) · [署名ポリシー](CODE_SIGNING_POLICY.md)
+本リポジトリの[リリースページ](https://github.com/cheney1211/whale_girl/releases)の添付ファイルと `SHA256SUMS.txt` を確認してください。製品用の署名がないため、Windows で「不明な発行元」と表示されることがあります。[検証手順](DOWNLOAD.md) · [署名ポリシー](CODE_SIGNING_POLICY.md)
 
 ## 謝辞
 
+- [Banan1cee/whale_girl](https://github.com/Banan1cee/whale_girl)　本個人改修版のベースとなっている元プロジェクト「Whale Girl」の作者 Banan1cee さんおよびコントリビューターの皆さん。
 - アイコンは上善无形さんのオリジナルキャラクターをもとにした二次創作です。[クレジット](NOTICE.md)
 - [wechatauto-replica](https://github.com/fanyuantaier/wechatauto-replica) (Apache-2.0)　Windows の WeChat 4.x 自動化ライブラリ。固定版は `vendor/wechatauto/` にあります。
 - [wxauto](https://github.com/cluic/wxauto) (Apache-2.0)　自動化の設計とインターフェースの参考になったプロジェクトです。
