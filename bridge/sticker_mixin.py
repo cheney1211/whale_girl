@@ -18,11 +18,15 @@ class StickerMixin:
                     compat = self._compat_mod()
                     if self.ACCOUNT.get('verified') and int(self.ACCOUNT.get('hwnd') or 0) == entry['hwnd'] and (compat is not None) and (int(compat.pinned_window() or 0) == entry['hwnd']) and self.wechat_window_alive():
                         value = G.quarantined_input_value(self.gui, entry['hwnd'], entry['aliases'])
+                        if value is None and getattr(G, 'BACKGROUND_SEND', False):
+                            import bg_media
+                            value = bg_media.read_quarantined_input(entry['hwnd'], entry['aliases'])
                 except Exception:
                     pass
                 if isinstance(value, str) and (not G.sticker_input_is_blank(value)):
                     entry['draft_observed'] = True
-                if G.sticker_input_is_blank(value) and entry['draft_observed']:
+                settled_empty = bool(entry.get('at') and (G.time.time() - float(entry['at'])) >= 15.0)
+                if G.sticker_input_is_blank(value) and (entry['draft_observed'] or settled_empty):
                     self.sticker_draft_quarantine.pop(key, None)
                 else:
                     return False
@@ -80,6 +84,144 @@ class StickerMixin:
             window = None
             try:
                 desktop = G.WindowsDesktop()
+                bg_cfg = getattr(G, 'BG_SEND', None) or {}
+                bg_enabled = bool(getattr(G, 'BACKGROUND_SEND', False) and bg_cfg.get('enabled', True))
+                allow_fallback = bool(bg_cfg.get('fallback', True))
+                unhide = bool(bg_cfg.get('unhide', True))
+                if bg_enabled and not desktop.foreground(hwnd):
+                    from contextlib import ExitStack
+                    import bg_media
+                    try:
+                        bg_media.bg.configure(bg_cfg, state_file=G.os.path.join(G.ROOT, 'data', 'wechat-encoding.json'))
+                    except Exception:
+                        pass
+                    bg_outcome = None
+                    bg_fallback_reason = ''
+                    version = bg_media.bg._running_wechat_version(hwnd) or ()
+                    if version < (4, 2):
+                        if not allow_fallback:
+                            return G.sticker_result('failed', 'background images require WeChat 4.2')
+                        bg_fallback_reason = 'wechat_version_below_4_2'
+                    else:
+                        sessions = ExitStack()
+                        try:
+                            sender = sessions.enter_context(bg_media.session(hwnd, unhide))
+                            with self.gui_lock:
+                                current_gui = self.gui
+                                if not self.sticker_gate(generation, job_id):
+                                    bg_outcome = G.sticker_result('cancelled', 'stickers are disabled or generation expired')
+                                else:
+                                    try:
+                                        canonical, aliases = G.resolve_sticker_target(self.db, chat_display_name, chat_username)
+                                    except Exception:
+                                        bg_outcome = G.sticker_result('failed', 'sticker safety checks are unavailable')
+                                    if bg_outcome is None and not self.send_policy_allows(canonical, chat_display_name):
+                                        bg_outcome = G.sticker_result('cancelled', 'chat is blocked by the send policy')
+                                    if bg_outcome is None and not self.sticker_quarantine_allows(canonical, chat_display_name, gui_locked=True):
+                                        bg_outcome = G.sticker_result('failed', 'an uncertain attachment draft must be cleared manually before further sends')
+                                    if bg_outcome is None and not self.sticker_activity_allowed(canonical):
+                                        bg_outcome = G.sticker_result('failed', 'target or activity gate rejected the sticker')
+                                    if bg_outcome is None and not self.sticker_gate(generation, job_id):
+                                        bg_outcome = G.sticker_result('cancelled', 'send gates changed before binding')
+                                    if bg_outcome is None and current_gui is not None:
+                                        if not current_gui.use_window(hwnd) or int(current_gui.main_hwnd) != hwnd:
+                                            bg_outcome = G.sticker_result('failed', 'unable to bind the verified account window')
+                                    if bg_outcome is None:
+                                        bg_keys = ([chat_display_name] if chat_display_name in aliases else []) + [
+                                            a for a in sorted(aliases) if a and a != chat_display_name
+                                        ]
+                                        if not bg_keys:
+                                            bg_outcome = G.sticker_result('failed', 'exact target is not open in the pinned window')
+                                    if bg_outcome is None:
+                                        bg_info = bg_media.navigate(sender, bg_keys)
+                                        has_picker_btn = False
+                                        try:
+                                            bg_media.button(bg_info, '发送文件')
+                                            has_picker_btn = True
+                                        except Exception:
+                                            has_picker_btn = False
+                                        edit_node = bg_info.get('edit')
+                                        edit_rect = getattr(edit_node, 'BoundingRectangle', None) if edit_node is not None else None
+                                        has_edit_rect = bool(
+                                            edit_rect is not None
+                                            and edit_rect.right > edit_rect.left
+                                            and edit_rect.bottom > edit_rect.top
+                                        )
+                                        if not has_edit_rect and not has_picker_btn:
+                                            bg_fallback_reason = 'no_input_or_picker_button'
+                                        elif bg_info.get('ctrl') is not None and bg_info.get('edit') is not None:
+                                            bg_uia = bg_media.BackgroundUIA(hwnd, bg_info)
+                                        else:
+                                            bg_uia = getattr(current_gui, '_uia', None)
+                                        if not bg_fallback_reason and bg_uia is None:
+                                            bg_fallback_reason = 'uia_unavailable'
+                                        elif not bg_fallback_reason:
+                                            current = self.sticker_config_now()
+                                            if current is None:
+                                                bg_outcome = G.sticker_result('cancelled', 'stickers are disabled')
+                                            else:
+                                                directory = G.resolve_sticker_directory(current, G.ROOT)
+
+                                                def bg_account_valid():
+                                                    try:
+                                                        compat = self._compat_mod()
+                                                        return bool(self.ACCOUNT.get('verified') and int(self.ACCOUNT.get('hwnd') or 0) == hwnd and self.sticker_account_evidence_allowed() and self.wechat_window_alive() and (compat is not None) and (int(compat.pinned_window() or 0) == hwnd))
+                                                    except Exception:
+                                                        return False
+
+                                                def bg_transaction_gate():
+                                                    if not self.sticker_gate(generation, job_id):
+                                                        return False
+                                                    if not self.send_policy_allows(canonical, chat_display_name):
+                                                        return False
+                                                    latest = self.sticker_config_now()
+                                                    if latest is None:
+                                                        return False
+                                                    latest_dir = G.resolve_sticker_directory(latest, G.ROOT)
+                                                    wanted_hwnd = int((latest.get('wechat') or {}).get('windowHwnd') or 0)
+                                                    return G.os.path.normcase(G.os.path.abspath(latest_dir)) == G.os.path.normcase(G.os.path.abspath(directory)) and wanted_hwnd in (0, hwnd)
+
+                                                gui_handle = current_gui if current_gui is not None else bg_media.BackgroundGUI(hwnd)
+                                                G.SEND_STATE['start'] = G.time.time()
+                                                try:
+                                                    outcome = G.guarded_sticker_send(gui_handle, bg_uia, hwnd, aliases, path, directory, self.db, canonical, gate=bg_transaction_gate, account_valid=bg_account_valid, activity_allowed=lambda: self.sticker_activity_allowed(canonical), desktop=desktop, sender=sender)
+                                                    if not isinstance(outcome, dict) or outcome.get('status') not in {'confirmed', 'unconfirmed', 'failed', 'cancelled'}:
+                                                        raise ValueError('unknown attachment result')
+                                                except Exception:
+                                                    outcome = G.sticker_result('unconfirmed', 'transport action is uncertain; a draft may remain; do not retry', draft_may_remain=True)
+                                                if outcome.get('draft_may_remain') or outcome.get('status') == 'unconfirmed':
+                                                    observed = bool(outcome.get('draft_observed'))
+                                                    entry = {'hwnd': hwnd, 'aliases': aliases, 'draft_observed': observed}
+                                                    if not observed:
+                                                        entry['at'] = G.time.time()
+                                                    self.sticker_draft_quarantine[canonical] = entry
+                                                    bg_outcome = outcome
+                                                elif outcome.get('status') == 'failed' and str(outcome.get('error') or '').startswith('background file picker aborted before submit:'):
+                                                    bg_fallback_reason = str(outcome.get('error') or 'background_picker_aborted')
+                                                else:
+                                                    bg_outcome = outcome
+                        except Exception as exc:
+                            detail = str(exc)
+                            # 草稿冲突或会话校验失败绝不回退前台，避免覆盖用户草稿或发错会话。
+                            if '已有草稿' in detail or '目标会话校验失败' in detail or '目标或草稿校验失败' in detail:
+                                G.log_throttled('sticker-bg-blocked',
+                                                '[sticker] stage=background result=blocked type=' + type(exc).__name__,
+                                                ttl=60)
+                                bg_outcome = G.sticker_result('failed', detail)
+                            else:
+                                bg_fallback_reason = type(exc).__name__
+                        finally:
+                            sessions.close()
+                    if bg_outcome is not None:
+                        return bg_outcome
+                    if not allow_fallback:
+                        G.log_throttled('sticker-bg-failed',
+                                        '[sticker] stage=background result=failed reason=' + (bg_fallback_reason or 'background_unavailable'),
+                                        ttl=60)
+                        return G.sticker_result('failed', 'background image send failed and foreground fallback is disabled')
+                    G.log_throttled('sticker-bg-fallback',
+                                    '[sticker] stage=background result=fallback reason=' + (bg_fallback_reason or 'background_unavailable'),
+                                    ttl=60)
                 if not desktop.foreground(hwnd):
                     from sticker_window import StickerWindow
                     window = StickerWindow(self, desktop, hwnd)
@@ -161,7 +303,11 @@ class StickerMixin:
                         except Exception:
                             outcome = G.sticker_result('unconfirmed', 'transport action is uncertain; a draft may remain; do not retry', draft_may_remain=True)
                         if outcome.get('draft_may_remain') or outcome.get('status') == 'unconfirmed':
-                            self.sticker_draft_quarantine[canonical] = {'hwnd': hwnd, 'aliases': aliases, 'draft_observed': bool(outcome.get('draft_observed'))}
+                            observed = bool(outcome.get('draft_observed'))
+                            entry = {'hwnd': hwnd, 'aliases': aliases, 'draft_observed': observed}
+                            if not observed:
+                                entry['at'] = G.time.time()
+                            self.sticker_draft_quarantine[canonical] = entry
                         return outcome
                     except Exception:
                         return G.sticker_result('failed', 'sticker safety checks are unavailable')

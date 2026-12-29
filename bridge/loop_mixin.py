@@ -248,6 +248,19 @@ class LoopMixin:
                     return
                 if self.gui is None:
                     self.gui = self.new_window_driver()
+                if (getattr(G, 'BACKGROUND_SEND', False)
+                        and getattr(self.gui, '_uia', None) is None
+                        and int(getattr(self.gui, 'main_hwnd', 0) or 0) > 0):
+                    try:
+                        from wechatauto.uia_driver import WeChatUIA
+                        eng = WeChatUIA(hwnd=self.gui.main_hwnd)
+                        self.install_quiet_uia(eng)
+                        if eng.ensure_window(wake=False):
+                            self.gui._uia = eng
+                            self.gui._uia_tried = True
+                            self.gui._uia_check_ts = G.time.time()
+                    except Exception:
+                        pass
                 u = self.gui._get_uia()
                 expected_hwnd = (ready.get('res') or {}).get('hwnd') or 0
                 if not self.uia_driver_ready(u, expected_hwnd):

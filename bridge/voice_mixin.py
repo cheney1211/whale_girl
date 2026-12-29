@@ -41,7 +41,7 @@ def _background_target(hwnd, keys, *, strict=False):
     except Exception as exc:
         detail = str(exc)
         # 草稿冲突或会话校验失败绝不回退前台，避免覆盖用户草稿或发错会话。
-        if '已有草稿' in detail or '目标或草稿校验失败' in detail:
+        if '已有草稿' in detail or '目标会话校验失败' in detail or '目标或草稿校验失败' in detail:
             G.log('[voice] stage=prepare_background result=blocked type=%s reason=draft_or_target'
                   % type(exc).__name__)
             return ''

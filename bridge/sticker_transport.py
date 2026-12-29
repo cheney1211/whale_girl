@@ -514,6 +514,39 @@ def quarantined_input_value(gui, hwnd, aliases):
         return None
 
 
+_SAFE_REASON_RE = re.compile(r'^[A-Za-z0-9_.:,/\s\u4e00-\u9fff()=-]{1,120}$')
+
+
+def _safe_transport_reason(exc, path=''):
+    """脱敏错误摘要：只保留类型名或短原因，绝不回显路径或聊天内容。"""
+    kind = type(exc).__name__
+    text = str(exc or '').strip()
+    if path:
+        text = text.replace(str(path), '<path>')
+        base = os.path.basename(str(path))
+        if base:
+            text = text.replace(base, '<file>')
+    if not text or '<path>' in text or '<file>' in text or '\\' in text or '/' in text or not _SAFE_REASON_RE.match(text):
+        return kind
+    return '%s: %s' % (kind, text)
+
+
+def _safe_guard_reason(problem):
+    """脱敏 guard_problem() 文案，绝不回显联系人标题或路径。"""
+    text = str(problem or '').strip()
+    if not text:
+        return 'unknown'
+    if text.startswith('current chat title is '):
+        return 'chat_title_mismatch'
+    if text.startswith('chat input title is '):
+        return 'input_title_mismatch'
+    if text.startswith('guard read failed:'):
+        return 'guard_read_failed'
+    if '\\' in text or '/' in text or not _SAFE_REASON_RE.match(text):
+        return 'guard_rejected'
+    return text
+
+
 def guarded_send(gui, uia, hwnd, aliases, path, root, db, username, gate,
                  account_valid, activity_allowed, desktop=None, image_check=None,
                  sleep=time.sleep, confirm_timeout=5.0, sender=None):
@@ -528,6 +561,7 @@ def guarded_send(gui, uia, hwnd, aliases, path, root, db, username, gate,
     touched = False
     attempted_enter = False
     draft_observed = False
+    stage = 'init'
     try:
         if not gate():
             return result('cancelled', 'stickers are disabled or generation expired')
@@ -538,13 +572,19 @@ def guarded_send(gui, uia, hwnd, aliases, path, root, db, username, gate,
         baseline = watermark(db, username)
         approved, fingerprint = validate_path(path, root, image_check)
 
-        def guard(*, require_focus=True):
+        def guard(*, require_focus=True, allow_transient=False):
             # Potentially blocking HTTP/DB work precedes immediate window/title/focus reads.
             if not gate() or not activity_allowed() or not account_valid() or db_identity(db) != identity:
                 return None
             if sender:
                 import bg_media
-                bg_media.check_window(sender)
+                try:
+                    if allow_transient:
+                        bg_media.check_window(sender, allow_transient=True)
+                    else:
+                        bg_media.check_window(sender)
+                except Exception:
+                    return None
                 if sender.hwnd != hwnd:
                     return None
             if ((not sender and not desktop.foreground(hwnd)) or int(getattr(gui, 'main_hwnd', 0)) != hwnd
@@ -561,7 +601,7 @@ def guarded_send(gui, uia, hwnd, aliases, path, root, db, username, gate,
                 return None
             return control
 
-        def guard_problem():
+        def guard_problem(*, allow_transient=False):
             """只读：返回第一条不满足的条件名，失败日志才有可操作信息。"""
             try:
                 if not gate():
@@ -572,7 +612,18 @@ def guarded_send(gui, uia, hwnd, aliases, path, root, db, username, gate,
                     return 'account evidence changed'
                 if db_identity(db) != identity:
                     return 'database account changed'
-                if not desktop.foreground(hwnd):
+                if sender:
+                    import bg_media
+                    try:
+                        if allow_transient:
+                            bg_media.check_window(sender, allow_transient=True)
+                        else:
+                            bg_media.check_window(sender)
+                    except Exception as exc:
+                        return 'background window changed: %s' % (exc,)
+                    if sender.hwnd != hwnd:
+                        return 'background sender points at another window'
+                elif not desktop.foreground(hwnd):
                     return 'WeChat is not the foreground window'
                 if int(getattr(gui, 'main_hwnd', 0)) != hwnd:
                     return 'window driver points at another window'
@@ -593,7 +644,7 @@ def guarded_send(gui, uia, hwnd, aliases, path, root, db, username, gate,
                         getattr(control, 'Name', ''), sorted(aliases))
                 if 'chat_input_field' not in str(getattr(control, 'AutomationId', '') or '').split('.'):
                     return 'chat input has an unexpected AutomationId'
-                if not desktop.focused(control, hwnd):
+                if not sender and not desktop.focused(control, hwnd):
                     return 'chat input does not have keyboard focus'
                 return ''
             except Exception as exc:                       # noqa: BLE001
@@ -625,6 +676,8 @@ def guarded_send(gui, uia, hwnd, aliases, path, root, db, username, gate,
         if sender:
             import bg_media
             chat = bg_media.exact_chat(bg_media.bg.read_ui(hwnd))
+            if not _alias_match(chat, aliases):
+                return result('failed', 'background target chat title mismatch before picker')
 
             def verify():
                 if (validate_path(approved, root, image_check)[1] != fingerprint or not guard()):
@@ -634,8 +687,16 @@ def guarded_send(gui, uia, hwnd, aliases, path, root, db, username, gate,
                     raise ValueError('attachment target changed')
                 return info
 
+            stage = 'choose_image'
+            try:
+                bg_media.choose_image(sender, str(approved), verify)
+            except Exception as exc:
+                if getattr(exc, 'before_submit', False):
+                    return result('failed', 'background file picker aborted before submit: %s'
+                                  % _safe_transport_reason(exc, approved))
+                touched = True
+                raise
             touched = True
-            bg_media.choose_image(sender, str(approved), verify)
         elif not desktop.focused(control, hwnd):
             if not _is_blank(desktop.value(control)):
                 return result('cancelled', 'target or draft changed before focusing the chat input')
@@ -657,24 +718,61 @@ def guarded_send(gui, uia, hwnd, aliases, path, root, db, username, gate,
             gui._input.key(0x56, ctrl=True)
         # 群聊缩略图可能晚于私聊出现。只等待已粘贴的同一份附件，不重放粘贴。
         # 每轮核对原账号、窗口、会话和焦点，一旦读到非预期草稿就立即停止。
+        stage = 'poll_attachment'
         value = None
-        deadline = time.monotonic() + 2.5
-        for _ in range(25):
+        poll_break_reason = ''
+        poll_rounds = 40 if sender else 25
+        deadline = time.monotonic() + (4.0 if sender else 2.5)
+        for _ in range(poll_rounds):
             if time.monotonic() >= deadline:
                 break
             sleep(0.1)
-            control = guard()
+            control = guard(allow_transient=True)
             if control is None:
+                poll_break_reason = 'guard=' + _safe_guard_reason(guard_problem(allow_transient=True))
                 break
-            value = desktop.value(control)
+            try:
+                value = desktop.value(control)
+            except Exception:
+                # 文件选择框刚关闭时微信可能短暂重建控件，瞬态读取失败继续等下一轮。
+                value = None
+                continue
             if isinstance(value, str) and not _is_blank(value):
                 break
         draft_observed = isinstance(value, str) and not _is_blank(value)
         if not _is_attachment(value):
-            return result('unconfirmed', 'no exact attachment draft evidence; Enter not pressed; clear draft manually; do not retry',
+            if poll_break_reason and not draft_observed:
+                # 提前中断（例如误点微信导致 fg=True）时做一次纯只读补测，
+                # 确保若草稿其实已落框，用户后续手动清空即可自动解除隔离而无需重启桥接。
+                try:
+                    if (uia._win is not None
+                            and int(uia._win.NativeWindowHandle) == hwnd
+                            and _alias_match(uia.current_chat(), aliases)):
+                        probe = uia._chat_input()
+                        if (probe is not None
+                                and getattr(probe, 'ControlTypeName', '') == 'EditControl'
+                                and _alias_match(_input_title(getattr(probe, 'Name', '')), aliases)
+                                and 'chat_input_field' in str(getattr(probe, 'AutomationId', '') or '').split('.')):
+                            probed_value = desktop.value(probe)
+                            if isinstance(probed_value, str) and not _is_blank(probed_value):
+                                draft_observed = True
+                except Exception:
+                    pass
+            if poll_break_reason:
+                detail = poll_break_reason
+            elif value is None:
+                detail = 'input=unreadable'
+            elif _is_blank(value):
+                detail = 'input=empty'
+            else:
+                detail = 'input=other_draft'
+            return result('unconfirmed',
+                          'no exact attachment draft evidence (%s); Enter not pressed; clear draft manually; do not retry'
+                          % detail,
                           draft_may_remain=True, draft_observed=draft_observed)
         # Recheck immediately at the irreversible action boundary, including backend generation.
-        control = guard()
+        stage = 'pre_submit_check'
+        control = guard(allow_transient=True)
         if control is None:
             return result('unconfirmed', 'send gates changed after paste (focus/target lost); Enter not pressed; clear draft manually; do not retry',
                           draft_may_remain=True, draft_observed=draft_observed)
@@ -686,12 +784,14 @@ def guarded_send(gui, uia, hwnd, aliases, path, root, db, username, gate,
                           % evidence,
                           draft_may_remain=True, draft_observed=draft_observed)
         attempted_enter = True
+        stage = 'submit_image'
         if sender:
             if validate_path(approved, root, image_check)[1] != fingerprint:
                 raise ValueError('attachment changed')
             bg_media.submit_image(sender, chat)
         else:
             gui._input.key(0x0D)
+        stage = 'confirm_delivery'
         outcome = confirm_delivery(db, username, baseline, identity, gate,
                                    timeout=confirm_timeout, sleep=sleep,
                                    marker=_file_marker(approved))
@@ -700,7 +800,10 @@ def guarded_send(gui, uia, hwnd, aliases, path, root, db, username, gate,
         return outcome
     except Exception as exc:
         if touched or attempted_enter:
-            return result('unconfirmed', 'attachment action is uncertain; a draft may remain; do not retry',
+            reason = _safe_transport_reason(exc, path)
+            return result('unconfirmed',
+                          'attachment action is uncertain (stage=%s reason=%s); a draft may remain; do not retry'
+                          % (stage, reason),
                           draft_may_remain=True, draft_observed=draft_observed)
         if isinstance(exc, StickerImageError):
             return result('failed', str(exc))

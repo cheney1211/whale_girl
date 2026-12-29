@@ -887,6 +887,7 @@ class BridgeContractTest(unittest.TestCase):
 
     def send_environment(self):
         self.env.update(send_lock=threading.Lock(), gui_lock=threading.Lock(),
+                        BACKGROUND_SEND=False, BG_SEND={'enabled': False, 'fallback': True, 'unhide': True},
                         sticker_activity_allowed=Mock(return_value=True),
                         sticker_quarantine_allows=Mock(return_value=True), send_policy_allows=Mock(return_value=True), sticker_draft_quarantine={},
                         sticker_account_evidence_allowed=Mock(return_value=True),
