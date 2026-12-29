@@ -228,12 +228,17 @@ def run(root: str, path_text: str) -> int:
                     raise RuntimeError("后台语音目标或窗口已变更")
                 stage = "后台录音按钮"
                 start = bg_media.button(info, "发语音")
-                bg_media.check_window(sender)
+                bg_media.check_window(sender, allow_transient=True)
                 if cancelled():
                     raise RuntimeError("语音发送已取消")
                 stage = "后台录音发送"
                 recording = True
-                bg_media.record(sender, expected_chat, start, play, cancelled)
+                try:
+                    bg_media.record(sender, expected_chat, start, play, cancelled)
+                except Exception as exc:
+                    if getattr(exc, "before_recording", False):
+                        recording = False
+                    raise
                 # 等待微信消费鼠标抬起事件，避免退出上下文立即最小化导致丢消息。
                 time.sleep(0.4)
             _write_result(

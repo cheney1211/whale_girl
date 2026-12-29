@@ -579,6 +579,8 @@ class WeChatSender:
         self._post(WM_MOUSEMOVE, 0, lp)
         self._post(WM_LBUTTONDOWN, 1, lp)          # wParam = MK_LBUTTON
         time.sleep(settle)
+        # 按下保持期内用户鼠标可能扫过窗口，抬起前重锚目标坐标，避免控件判定滑出取消点击。
+        self._post(WM_MOUSEMOVE, 1, lp)            # wParam = MK_LBUTTON
         self._post(WM_LBUTTONUP, 0, lp)
         time.sleep(max(0.10, float(TIMING.get("clickGap", 0.10))))
 
@@ -1545,6 +1547,27 @@ def _search_hit(nodes, query):
     return hits[0] if len(hits) == 1 and not hits[0].IsOffscreen else None
 
 
+def _wait_mouse_idle(hwnd, timeout=0.5, poll=0.005):
+    """短暂等待物理鼠标左右键松开，减少后台点击被 WM_CANCELMODE 或连点打断。"""
+    try:
+        get_key = getattr(user32, "GetAsyncKeyState", None)
+        if get_key is None:
+            return
+        deadline = time.monotonic() + max(0.0, float(timeout))
+        while True:
+            left_down = bool(get_key(0x01) & 0x8000)
+            right_down = bool(get_key(0x02) & 0x8000)
+            if not left_down and not right_down:
+                return
+            if time.monotonic() >= deadline:
+                return
+            if _foreground_hwnd() == hwnd or user32.IsIconic(hwnd):
+                return
+            time.sleep(max(0.005, float(poll)))
+    except Exception:
+        return
+
+
 def _search_chat(sender, info, query, operation, timeout):
     # 最小化时点浮层会把微信带到前台；只在已恢复的后台主窗口操作。
     hwnd = sender.hwnd
@@ -1558,7 +1581,8 @@ def _search_chat(sender, info, query, operation, timeout):
     before = user32.GetForegroundWindow()
 
     def ready():
-        return (before and before != hwnd and user32.GetForegroundWindow() == before
+        # 允许用户在非微信窗口间点击切换前台，只要微信仍在后台未最小化即可继续。
+        return (before != hwnd and user32.GetForegroundWindow() != hwnd
                 and not user32.IsIconic(hwnd) and user32.IsWindowVisible(hwnd)
                 and win32process.GetWindowThreadProcessId(hwnd)[1] == pid
                 and operation.can_continue())
@@ -1590,6 +1614,7 @@ def _search_chat(sender, info, query, operation, timeout):
     sender._post(WM_SETFOCUS, 0, 0)
     try:
         time.sleep(TIMING["focusGap"])
+        _wait_mouse_idle(hwnd, timeout=0.4)
         if not ready():
             return False
         click(sender, box)
@@ -1607,14 +1632,16 @@ def _search_chat(sender, info, query, operation, timeout):
             if value.Value != query or not box.HasKeyboardFocus or popup()[0] != h:
                 return False
             hit = _search_hit(_descendants(root), query)
-            if hit and ready() and popup()[0] == h and value.Value == query:
-                click(WeChatSender(h), hit)
-                time.sleep(0.35)
-                return True
+            if hit:
+                _wait_mouse_idle(hwnd, timeout=0.4)
+                if ready() and popup()[0] == h and value.Value == query:
+                    click(WeChatSender(h), hit)
+                    time.sleep(0.35)
+                    return True
             time.sleep(0.15)
         return False
     finally:
-        if user32.GetForegroundWindow() == before:
+        if user32.GetForegroundWindow() != hwnd:
             try:
                 if box.HasKeyboardFocus and value.Value in ("", query) and popup()[0]:
                     sender._post(0x100, 27, 1)
@@ -1680,12 +1707,16 @@ def open_chat(sender, aliases, timeout=6.0, log=None):
         r = ctrl.BoundingRectangle
         if (r.right - r.left) < MIN_ROW_W:
             return False
+        _wait_mouse_idle(sender.hwnd, timeout=0.5)
         sender.click_screen((r.left + r.right) // 2, (r.top + r.bottom) // 2)
     except Exception as e:
         log("后台通道：点会话行失败 %r" % (e,))
         return False
 
-    deadline = time.monotonic() + max(1.0, float(timeout))
+    cur = info["chat"]
+    last_click = time.monotonic()
+    clicks = 1
+    deadline = last_click + max(1.0, float(timeout))
     rematerialized = False
     while time.monotonic() < deadline:
         time.sleep(TIMING["pollSwitch"])
@@ -1699,6 +1730,19 @@ def open_chat(sender, aliases, timeout=6.0, log=None):
         if not rematerialized and len(info["nodes"]) < MIN_NODES:
             rematerialized = True
             _ensure_tree(sender.hwnd, log=log)
+        elif (clicks < 4 and time.monotonic() - last_click >= 0.8
+              and _foreground_hwnd() != sender.hwnd and not user32.IsIconic(sender.hwnd)):
+            retry_rows = [(n, c) for n, c in info["rows"] if (matches(n) if bound_group else n == nm)]
+            if len(retry_rows) == 1:
+                try:
+                    rr = retry_rows[0][1].BoundingRectangle
+                    if (rr.right - rr.left) >= MIN_ROW_W:
+                        _wait_mouse_idle(sender.hwnd, timeout=0.4)
+                        sender.click_screen((rr.left + rr.right) // 2, (rr.top + rr.bottom) // 2)
+                        clicks += 1
+                        last_click = time.monotonic()
+                except Exception:
+                    pass
     log("后台通道：切会话超时（目标 %r，当前 %r）" % (safe_name(nm), safe_name(cur)))
     return False
 

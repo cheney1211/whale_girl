@@ -14,6 +14,11 @@ class PreSubmitError(ValueError):
     before_submit = True
 
 
+class PreRecordError(ValueError):
+    """尚未成功打开微信录音面板（未开始录音）的失败。"""
+    before_recording = True
+
+
 class BackgroundGUI:
     """后台发送专用的轻量窗口句柄壳，不暴露按键或剪贴板能力。"""
 
@@ -128,7 +133,7 @@ def restore_tray(hwnd):
     if gui.IsWindowVisible(hwnd):
         return False
     before = gui.GetForegroundWindow()
-    if not task or not before or before == hwnd:
+    if not task or before == hwnd:
         return False
     pid = owner(hwnd)[1]
     shell = {task}
@@ -152,7 +157,8 @@ def restore_tray(hwnd):
         icon = tray_icon(bar) or taskbar_button(bar)
         if not icon:
             expand, = [n for n in bar if n.AutomationId == 'SystemTrayIcon'
-                       and '隐藏的图标' in n.Name and not n.IsOffscreen]
+                       and ('隐藏的图标' in n.Name or 'hidden icons' in str(n.Name).lower())
+                       and not n.IsOffscreen]
             expand.GetInvokePattern().Invoke()
             expanded = True
             for _ in range(15):
@@ -163,7 +169,7 @@ def restore_tray(hwnd):
                     icon = tray_icon(nodes(overflow))
                     if icon:
                         break
-        if not icon or gui.GetForegroundWindow() not in shell | {before} or gui.IsWindowVisible(hwnd):
+        if not icon or gui.GetForegroundWindow() == hwnd or gui.IsWindowVisible(hwnd):
             return False
         # 托盘图标不提供账号 ID，多主窗时无法把唯一图标归到绑定账号。
         others = []
@@ -241,57 +247,172 @@ def exact_chat(info):
     return re.sub(r'(?:(?:长按|按住)鼠标\s*)?语音输入(?:文字)?$', '', raw).strip()
 
 
+def _panel_buttons(sender, chat):
+    """只读检查目标会话的录音面板是否仍处于打开态；单次读空或异常会短暂复读一次。"""
+    def read_once():
+        try:
+            info = bg.read_ui(sender.hwnd)
+        except Exception:
+            return None
+        return info if isinstance(info, dict) and info.get('nodes') else None
+
+    info = read_once()
+    if info is None:
+        time.sleep(0.1)
+        info = read_once()
+    if info is None or exact_chat(info) != chat:
+        return False, None
+    try:
+        return True, record_buttons(info['nodes'])
+    except ValueError:
+        return False, None
+    except Exception:
+        return False, None
+
+
+def _reclick_start_point(sender, chat, fallback_start):
+    """补点「发语音」前复核会话并尽量刷新按钮坐标。"""
+    try:
+        info = bg.read_ui(sender.hwnd)
+    except Exception:
+        return fallback_start
+    if info.get('nodes'):
+        if exact_chat(info) != chat or not bg._is_blank(info.get('value')):
+            raise ValueError('录音目标发生变化')
+        try:
+            return button(info, '发语音')
+        except Exception:
+            pass
+    return fallback_start
+
+
 def record_state(sender, chat, cleanup=False):
     info = bg.read_ui(sender.hwnd)
     if exact_chat(info) != chat or not bg._is_blank(info['value']):
         raise ValueError('录音目标发生变化')
     if not cleanup:
-        check_window(sender)
+        # 实时核验可见/未最小化/不在前台，避免点击按钮引发的历史瞬时闪焦误杀正在进行的录音。
+        check_window(sender, allow_transient=True)
     return record_buttons(info['nodes'])
 
 
 def record(sender, chat, start, play, cancelled):
     committed = False
     try:
-        sender.click_screen(*start)
-        time.sleep(.5)
+        start_xy = start
         buttons = None
-        for attempt in range(7):
-            try:
-                buttons = record_state(sender, chat)
+        for click_round in range(6):
+            if cancelled():
+                raise PreRecordError('语音发送已取消')
+            _wait_mouse_released(sender, timeout=0.8, allow_transient=True, poll=0.005)
+            sender.click_screen(*start_xy)
+            time.sleep(.5)
+            for poll in range(3):
+                try:
+                    buttons = record_state(sender, chat)
+                    break
+                except ValueError as exc:
+                    detail = str(exc)
+                    if ('录音目标发生变化' in detail
+                            or '后台窗口状态发生变化' in detail
+                            or cancelled()):
+                        raise
+                    if click_round == 5 and poll == 2:
+                        raise PreRecordError('未能打开微信录音面板，请避开鼠标连点后重试') from exc
+                    if poll < 2:
+                        check_window(sender, allow_transient=True)
+                        time.sleep(.15)
+            if buttons is not None:
                 break
-            except ValueError as exc:
-                if '录音目标发生变化' in str(exc) or attempt >= 6 or cancelled():
-                    raise
-                check_window(sender)
-                time.sleep(.15)
+            check_window(sender, allow_transient=True)
+            start_xy = _reclick_start_point(sender, chat, start_xy)
 
+        current_buttons = [buttons]
+        transient_errors = [0]
         last_full_check = [time.monotonic()]
+
+        def buttons_close(observed, expected):
+            try:
+                return all(
+                    abs(o[0] - e[0]) <= 2 and abs(o[1] - e[1]) <= 2
+                    for o, e in zip(observed, expected)
+                )
+            except Exception:
+                return False
 
         def check(force=False):
             if cancelled():
                 raise RuntimeError('录音取消或控件变化')
             now = time.monotonic()
             if force or now - last_full_check[0] >= 0.4:
-                if record_state(sender, chat) != buttons:
+                try:
+                    observed = record_state(sender, chat)
+                except ValueError as exc:
+                    detail = str(exc)
+                    if '录音目标发生变化' in detail or '后台窗口状态发生变化' in detail:
+                        raise
+                    check_window(sender, allow_transient=True)
+                    if transient_errors[0] < 1:
+                        transient_errors[0] += 1
+                        return
+                    raise RuntimeError('录音取消或控件变化') from exc
+                except OSError as exc:
+                    check_window(sender, allow_transient=True)
+                    if transient_errors[0] < 1:
+                        transient_errors[0] += 1
+                        return
+                    raise RuntimeError('录音取消或控件变化') from exc
+                transient_errors[0] = 0
+                if not buttons_close(observed, current_buttons[0]):
                     raise RuntimeError('录音取消或控件变化')
+                current_buttons[0] = observed
                 last_full_check[0] = now
             else:
-                check_window(sender)
+                check_window(sender, allow_transient=True)
 
         check(force=True)
         play(check)
         time.sleep(.35)
         check(force=True)
         committed = True
-        sender.click_screen(*buttons[1])
+        send_xy = current_buttons[0][1]
+        closed = False
+        for send_round in range(8):
+            if send_round > 0:
+                check_window(sender, allow_transient=True)
+            _wait_mouse_released(sender, timeout=0.8, allow_transient=True, poll=0.005)
+            sender.click_screen(*send_xy)
+            time.sleep(0.25)
+            still_open, latest = _panel_buttons(sender, chat)
+            if not still_open:
+                closed = True
+                break
+            # 二次复查，避免微信仍在处理发送动画时误补点。
+            time.sleep(0.15)
+            still_open, latest = _panel_buttons(sender, chat)
+            if not still_open:
+                closed = True
+                break
+            send_xy = latest[1]
+        if not closed:
+            committed = False
+            raise RuntimeError('录音发送按钮未响应，请避开鼠标连点后重试')
     finally:
         if not committed:
-            try:
-                cancel, _ = record_state(sender, chat, cleanup=True)
-                sender.click_screen(*cancel)
-            except Exception:
-                pass
+            for _ in range(3):
+                try:
+                    cancel, _ = record_state(sender, chat, cleanup=True)
+                except Exception:
+                    break
+                try:
+                    _wait_mouse_released(sender, timeout=0.4, allow_transient=True, poll=0.005)
+                    sender.click_screen(*cancel)
+                except Exception:
+                    break
+                time.sleep(0.25)
+                still_open, _ = _panel_buttons(sender, chat)
+                if not still_open:
+                    break
 
 
 def check_window(sender, *, allow_transient=False):
@@ -328,16 +449,16 @@ def session(hwnd, unhide=True):
         if unhide and u.IsIconic(hwnd):
             u.ShowWindow(hwnd, bg.SW_SHOWNOACTIVATE)
             time.sleep(bg.TIMING['unhide'])
-        check_window(sender)
+        check_window(sender, allow_transient=True)
         yield sender
 
 
 def navigate(sender, aliases):
-    check_window(sender)
+    check_window(sender, allow_transient=True)
     info = bg.read_ui(sender.hwnd)
     if len(info['nodes']) < bg.MIN_NODES:
         info = bg._ensure_tree(sender.hwnd, unhide=False, wake=False)
-        check_window(sender)
+        check_window(sender, allow_transient=True)
         if len(info['nodes']) < bg.MIN_NODES:
             raise ValueError('控件树未就绪')
     if info['edit'] and not bg._is_blank(info['value']):
@@ -347,7 +468,7 @@ def navigate(sender, aliases):
     info = bg.read_ui(sender.hwnd)
     if info['edit'] is None and len(info['nodes']) < bg.MIN_NODES:
         info = bg._ensure_tree(sender.hwnd, unhide=False, wake=False)
-    check_window(sender)
+    check_window(sender, allow_transient=True)
     chat = exact_chat(info)
     if info['edit'] is None or not chat:
         raise ValueError('输入框或会话名不可读')
@@ -364,7 +485,7 @@ _CF_HDROP = 15
 _GMEM_MOVEABLE_ZEROINIT = 0x0042
 
 
-def _wait_mouse_released(sender, timeout=0.8, *, allow_transient=False):
+def _wait_mouse_released(sender, timeout=0.8, *, allow_transient=False, poll=0.03):
     """避开用户正在按住鼠标左右键的瞬间，减少 WM_CANCELMODE 打断后台菜单/点击。"""
     try:
         get_key = bg.user32.GetAsyncKeyState
@@ -381,7 +502,7 @@ def _wait_mouse_released(sender, timeout=0.8, *, allow_transient=False):
             return
         if time.monotonic() >= deadline:
             return
-        time.sleep(0.03)
+        time.sleep(max(0.005, float(poll)))
         if allow_transient:
             check_window(sender, allow_transient=True)
         else:
