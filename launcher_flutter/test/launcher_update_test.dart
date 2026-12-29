@@ -65,9 +65,9 @@ void main() {
   final bytes = utf8.encode('fake installer');
   final hash = sha256.convert(bytes).toString();
 
-  test('Windows hotfix uses the restored repository for checksum and setup',
+  test('Windows hotfix uses the maintained repository for checksum and setup',
       () async {
-    const base = 'https://github.com/Banan1cee/whale_girl/releases';
+    const base = 'https://github.com/cheney1211/whale_girl/releases';
     const file = 'whale-girl-4.6.3.1-setup.exe';
     const tag = 'windows-v4.6.3.1';
     final update = LauncherUpdate.parse(jsonEncode({

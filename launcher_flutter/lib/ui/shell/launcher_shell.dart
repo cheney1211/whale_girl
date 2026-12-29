@@ -1168,6 +1168,7 @@ class _TopBar extends StatelessWidget {
             base: skin['bar'].background ??
                 LauncherTheme.of(context).colors.bgTop,
             primary: true,
+            destructive: running,
             tooltip: running ? '停止' : '启动',
             label: dense ? null : paint.label ?? (running ? '停止' : '启动'),
             icon: Icons.power_settings_new_rounded,
@@ -1231,7 +1232,7 @@ class _PopupStatusRow extends StatelessWidget {
   }
 }
 
-class _TopIcon extends StatelessWidget {
+class _TopIcon extends StatefulWidget {
   const _TopIcon(
       {required this.icon,
       required this.tooltip,
@@ -1239,6 +1240,7 @@ class _TopIcon extends StatelessWidget {
       required this.base,
       this.foreground,
       this.primary = false,
+      this.destructive = false,
       this.label,
       this.badge = 0,
       this.onTap});
@@ -1247,98 +1249,217 @@ class _TopIcon extends StatelessWidget {
   final Color base;
   final Color? foreground;
   final bool primary;
+  final bool destructive;
   final String tooltip;
   final String? label;
   final int badge;
   final VoidCallback? onTap;
 
   @override
+  State<_TopIcon> createState() => _TopIconState();
+}
+
+class _TopIconState extends State<_TopIcon> {
+  bool _hovered = false;
+  bool _pressed = false;
+  bool _focused = false;
+
+  @override
+  void didUpdateWidget(covariant _TopIcon oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.onTap == null && (_hovered || _pressed)) {
+      _hovered = false;
+      _pressed = false;
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
     final colors = LauncherTheme.of(context).colors;
-    final bg =
-        paint.background ?? (primary ? colors.accent : Colors.transparent);
-    final fg = _readableInk(
-        paint.color ?? foreground ?? (primary ? colors.bg : colors.text2),
-        Color.alphaBlend(bg, base));
-    final radius = BorderRadius.circular(paint.radius ?? 8);
+    final enabled = widget.onTap != null;
+    final isDark = colors.bg.computeLuminance() < 0.5;
+    final defaultPrimaryBg = widget.destructive
+        ? (Color.lerp(colors.bad, colors.bgTop, isDark ? 0.14 : 0.04) ??
+            colors.bad)
+        : colors.accent;
+    final baseBg = widget.paint.background ??
+        (widget.primary ? defaultPrimaryBg : Colors.transparent);
+    final hasSolidBg = baseBg.a > 0;
+
+    Color effectiveBg;
+    if (!enabled) {
+      effectiveBg = baseBg;
+    } else if (hasSolidBg) {
+      if (_pressed) {
+        effectiveBg = Color.lerp(baseBg, Colors.black, 0.14) ?? baseBg;
+      } else if (_hovered) {
+        final lightSurface = baseBg.computeLuminance() > 0.65;
+        effectiveBg = Color.lerp(
+                baseBg, Colors.white, lightSurface ? 0.22 : 0.14) ??
+            baseBg;
+      } else {
+        effectiveBg = baseBg;
+      }
+    } else if (_pressed) {
+      effectiveBg = (isDark ? Colors.white : Colors.black)
+          .withValues(alpha: isDark ? 0.13 : 0.09);
+    } else if (_hovered) {
+      effectiveBg = (isDark ? Colors.white : Colors.black)
+          .withValues(alpha: isDark ? 0.08 : 0.05);
+    } else {
+      effectiveBg = Colors.transparent;
+    }
+
+    final compositeBg = Color.alphaBlend(effectiveBg, widget.base);
+    final rawFg = widget.paint.color ??
+        widget.foreground ??
+        (widget.primary
+            ? colors.bg
+            : (enabled && (_hovered || _pressed) ? colors.text : colors.text2));
+    final fg = _readableInk(rawFg, compositeBg);
+    final radius = BorderRadius.circular(widget.paint.radius ?? 8);
+
+    Color borderColor;
+    if (_focused && enabled) {
+      borderColor = widget.primary ? fg.withValues(alpha: 0.85) : colors.accent;
+    } else if (widget.primary) {
+      borderColor = Colors.white.withValues(
+        alpha: _hovered && enabled
+            ? (isDark ? 0.34 : 0.28)
+            : (isDark ? 0.14 : 0.10),
+      );
+    } else {
+      borderColor = _hovered && enabled
+          ? colors.line.withValues(alpha: 0.9)
+          : Colors.transparent;
+    }
+
+    final shadows = widget.primary && enabled && !_pressed
+        ? <BoxShadow>[
+            BoxShadow(
+              color: baseBg.withValues(
+                alpha: _hovered
+                    ? (isDark ? 0.36 : 0.30)
+                    : (isDark ? 0.22 : 0.18),
+              ),
+              blurRadius: _hovered ? 13 : 7,
+              offset: Offset(0, _hovered ? 3 : 2),
+            ),
+          ]
+        : const <BoxShadow>[];
+
     return Tooltip(
-        message: tooltip,
-        child: SizedBox(
-            width: label == null ? 38 : 88,
-            height: 34,
-            child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 2),
-                child: Material(
-                    color: bg,
-                    borderRadius: radius,
-                    child: InkWell(
-                        onTap: onTap,
-                        borderRadius: radius,
-                        child: Opacity(
-                            opacity: onTap == null ? 0.55 : 1,
-                            child: Row(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                children: [
-                                  SizedBox(
-                                    width: 22,
-                                    height: 24,
-                                    child: Stack(
-                                      clipBehavior: Clip.none,
-                                      alignment: Alignment.center,
-                                      children: [
-                                        Icon(icon, size: 19, color: fg),
-                                        if (badge > 0)
-                                          Positioned(
-                                            key: const ValueKey(
-                                                'announcement-badge'),
-                                            right: -3,
-                                            top: -1,
-                                            child: Container(
-                                              constraints: const BoxConstraints(
-                                                  minWidth: 16),
-                                              height: 16,
-                                              padding:
-                                                  const EdgeInsets.symmetric(
-                                                      horizontal: 3),
-                                              alignment: Alignment.center,
-                                              decoration: BoxDecoration(
-                                                color: colors.bad,
-                                                borderRadius:
-                                                    BorderRadius.circular(8),
-                                                border: Border.all(
-                                                    color: Color.alphaBlend(
-                                                        bg, base),
-                                                    width: 1),
-                                              ),
-                                              child: Text(
-                                                badge > 9 ? '9+' : '$badge',
-                                                maxLines: 1,
-                                                style: const TextStyle(
-                                                  color: Colors.white,
-                                                  fontSize: 9,
-                                                  fontWeight: FontWeight.w700,
-                                                  height: 1,
-                                                ),
-                                              ),
-                                            ),
-                                          ),
-                                      ],
+      message: widget.tooltip,
+      child: SizedBox(
+        width: widget.label == null ? 38 : 88,
+        height: 34,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 2),
+          child: Opacity(
+            opacity: enabled ? 1 : 0.55,
+            child: AnimatedScale(
+              scale: enabled && _pressed ? 0.96 : 1.0,
+              duration: const Duration(milliseconds: 90),
+              curve: Curves.easeOutCubic,
+              child: Material(
+                color: Colors.transparent,
+                borderRadius: radius,
+                child: InkWell(
+                  onTap: widget.onTap,
+                  onHover: enabled
+                      ? (value) => setState(() => _hovered = value)
+                      : null,
+                  onHighlightChanged: enabled
+                      ? (value) => setState(() => _pressed = value)
+                      : null,
+                  onFocusChange: (value) => setState(() => _focused = value),
+                  borderRadius: radius,
+                  hoverColor: Colors.transparent,
+                  splashColor: Colors.transparent,
+                  highlightColor: Colors.transparent,
+                  focusColor: Colors.transparent,
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 130),
+                    curve: Curves.easeOutCubic,
+                    decoration: BoxDecoration(
+                      color: effectiveBg,
+                      borderRadius: radius,
+                      border: Border.all(color: borderColor),
+                      boxShadow: shadows,
+                    ),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        SizedBox(
+                          width: 22,
+                          height: 24,
+                          child: Stack(
+                            clipBehavior: Clip.none,
+                            alignment: Alignment.center,
+                            children: [
+                              Icon(widget.icon, size: 19, color: fg),
+                              if (widget.badge > 0)
+                                Positioned(
+                                  key: const ValueKey('announcement-badge'),
+                                  right: -3,
+                                  top: -1,
+                                  child: Container(
+                                    constraints:
+                                        const BoxConstraints(minWidth: 16),
+                                    height: 16,
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 3),
+                                    alignment: Alignment.center,
+                                    decoration: BoxDecoration(
+                                      color: colors.bad,
+                                      borderRadius: BorderRadius.circular(8),
+                                      border: Border.all(
+                                          color: compositeBg, width: 1),
+                                    ),
+                                    child: Text(
+                                      widget.badge > 9
+                                          ? '9+'
+                                          : '${widget.badge}',
+                                      maxLines: 1,
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 9,
+                                        fontWeight: FontWeight.w700,
+                                        height: 1,
+                                      ),
                                     ),
                                   ),
-                                  if (label != null) ...[
-                                    const SizedBox(width: 5),
-                                    SizedBox(
-                                        width: 48,
-                                        child: Text(label!,
-                                            textAlign: TextAlign.center,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: TextStyle(
-                                                color: fg,
-                                                fontSize: LauncherTokens.body,
-                                                fontWeight: FontWeight.w600))),
-                                  ]
-                                ])))))));
+                                ),
+                            ],
+                          ),
+                        ),
+                        if (widget.label != null) ...[
+                          const SizedBox(width: 5),
+                          SizedBox(
+                            width: 46,
+                            child: Text(
+                              widget.label!,
+                              textAlign: TextAlign.center,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: fg,
+                                fontSize: LauncherTokens.body,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 }
 
@@ -1350,8 +1471,6 @@ class _Sidebar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     void site() => openLauncherLink(context, 'https://wgirl.zyyc.cc/');
-    void sponsor() =>
-        openLauncherLink(context, 'https://afdian.com/a/Banan1ce');
     void update() => showUpdateDialog(context, controller);
     final colors = LauncherTheme.of(context).colors;
     final chrome = LauncherTheme.of(context).tokens;
@@ -1428,12 +1547,9 @@ class _Sidebar extends StatelessWidget {
             child: compact
                 ? Column(children: <Widget>[
                     _MiniLink(
-                        icon: Icons.public, tooltip: '官网/教程', onTap: site),
-                    const SizedBox(height: 6),
-                    _MiniLink(
-                        icon: Icons.favorite_border,
-                        tooltip: '赞助',
-                        onTap: sponsor),
+                        icon: Icons.public,
+                        tooltip: '原作者官网/教程（原项目）',
+                        onTap: site),
                     const SizedBox(height: 6),
                     _MiniLink(
                         icon: Icons.system_update_alt,
@@ -1445,15 +1561,19 @@ class _Sidebar extends StatelessWidget {
                     children: <Widget>[
                       Container(height: 1, color: colors.line),
                       const SizedBox(height: 10),
-                      LauncherChip(label: '官网/教程', onTap: site),
+                      LauncherChip(
+                        label: '原作者官网/教程',
+                        icon: Icons.public,
+                        tooltip: '打开原项目鲸鲸（Banan1cee/whale_girl）官网与使用教程',
+                        onTap: site,
+                      ),
                       const SizedBox(height: 6),
-                      Row(children: <Widget>[
-                        Expanded(
-                            child: LauncherChip(label: '赞助', onTap: sponsor)),
-                        const SizedBox(width: 6),
-                        Expanded(
-                            child: LauncherChip(label: '检查更新', onTap: update)),
-                      ]),
+                      LauncherChip(
+                        label: '检查更新',
+                        icon: Icons.system_update_alt,
+                        tooltip: '从当前维护仓库（cheney1211/whale_girl）检查更新',
+                        onTap: update,
+                      ),
                     ],
                   ),
           ),
@@ -1517,7 +1637,9 @@ class _NavItem extends StatelessWidget {
           child: InkWell(
             onTap: onTap,
             customBorder: shape,
-            hoverColor: colors.hover,
+            hoverColor: colors.bg.computeLuminance() < 0.5
+                ? Colors.white.withValues(alpha: 0.06)
+                : Colors.black.withValues(alpha: 0.04),
             child: SizedBox(
               height: compact
                   ? 46
@@ -1626,7 +1748,7 @@ class _BottomNavigation extends StatelessWidget {
   }
 }
 
-class _MiniLink extends StatelessWidget {
+class _MiniLink extends StatefulWidget {
   const _MiniLink(
       {required this.icon, required this.tooltip, required this.onTap});
   final IconData icon;
@@ -1634,20 +1756,66 @@ class _MiniLink extends StatelessWidget {
   final VoidCallback onTap;
 
   @override
+  State<_MiniLink> createState() => _MiniLinkState();
+}
+
+class _MiniLinkState extends State<_MiniLink> {
+  bool _hovered = false;
+  bool _pressed = false;
+  bool _focused = false;
+
+  @override
   Widget build(BuildContext context) {
     final colors = LauncherTheme.of(context).colors;
+    final isDark = colors.bg.computeLuminance() < 0.5;
+    final radius = BorderRadius.circular(7);
+    final bg = _pressed
+        ? (isDark ? Colors.white : Colors.black)
+            .withValues(alpha: isDark ? 0.11 : 0.07)
+        : _hovered
+            ? (isDark ? Colors.white : colors.accent)
+                .withValues(alpha: isDark ? 0.07 : 0.06)
+            : Colors.transparent;
+    final borderColor = _focused
+        ? colors.accent
+        : _hovered
+            ? (Color.lerp(colors.line, colors.accent, 0.45) ?? colors.line)
+            : colors.line;
     return Tooltip(
-      message: tooltip,
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(7),
-        child: Container(
-          height: 28,
-          decoration: BoxDecoration(
-            border: Border.all(color: colors.line),
-            borderRadius: BorderRadius.circular(7),
+      message: widget.tooltip,
+      child: AnimatedScale(
+        scale: _pressed ? 0.95 : 1.0,
+        duration: const Duration(milliseconds: 90),
+        curve: Curves.easeOutCubic,
+        child: Material(
+          color: Colors.transparent,
+          borderRadius: radius,
+          child: InkWell(
+            onTap: widget.onTap,
+            onHover: (value) => setState(() => _hovered = value),
+            onHighlightChanged: (value) => setState(() => _pressed = value),
+            onFocusChange: (value) => setState(() => _focused = value),
+            borderRadius: radius,
+            hoverColor: Colors.transparent,
+            splashColor: Colors.transparent,
+            highlightColor: Colors.transparent,
+            focusColor: Colors.transparent,
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 130),
+              curve: Curves.easeOutCubic,
+              height: 28,
+              decoration: BoxDecoration(
+                color: bg,
+                border: Border.all(color: borderColor),
+                borderRadius: radius,
+              ),
+              child: Icon(
+                widget.icon,
+                size: 14,
+                color: _hovered || _pressed ? colors.text : colors.muted,
+              ),
+            ),
           ),
-          child: Icon(icon, size: 14, color: colors.muted),
         ),
       ),
     );

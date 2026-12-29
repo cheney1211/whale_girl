@@ -371,12 +371,13 @@ class LauncherCard extends StatelessWidget {
   }
 }
 
-class LauncherChip extends StatelessWidget {
+class LauncherChip extends StatefulWidget {
   const LauncherChip({
     super.key,
     required this.label,
     this.selected = false,
     this.icon,
+    this.tooltip,
     this.onTap,
     this.padding = const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
   });
@@ -384,58 +385,124 @@ class LauncherChip extends StatelessWidget {
   final String label;
   final bool selected;
   final IconData? icon;
+  final String? tooltip;
   final VoidCallback? onTap;
   final EdgeInsetsGeometry padding;
+
+  @override
+  State<LauncherChip> createState() => _LauncherChipState();
+}
+
+class _LauncherChipState extends State<LauncherChip> {
+  bool _hovered = false;
+  bool _pressed = false;
+  bool _focused = false;
+
+  @override
+  void didUpdateWidget(covariant LauncherChip oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.onTap == null && (_hovered || _pressed)) {
+      _hovered = false;
+      _pressed = false;
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     final c = LauncherTheme.of(context).colors;
     final tokens = LauncherTheme.of(context).tokens;
-    final fg = selected ? c.text : c.text2;
-    return Material(
-      color: selected ? c.accentDim : c.chipBg,
-      borderRadius: BorderRadius.circular(
-        tokens.chipRadius,
-      ),
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(
-          tokens.chipRadius,
-        ),
-        child: Container(
-          constraints: BoxConstraints(minHeight: tokens.chipHeight),
-          padding: _scalePadding(padding, tokens),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(
-              tokens.chipRadius,
+    final active = widget.onTap != null;
+    final isDark = c.bg.computeLuminance() < 0.5;
+    final borderRadius = BorderRadius.circular(tokens.chipRadius);
+    final baseBg = widget.selected ? c.accentDim : c.chipBg;
+    final bg = !active
+        ? baseBg
+        : _pressed
+            ? Color.alphaBlend(
+                (isDark ? Colors.white : Colors.black)
+                    .withValues(alpha: isDark ? 0.10 : 0.07),
+                baseBg,
+              )
+            : _hovered
+                ? Color.alphaBlend(
+                    (isDark ? Colors.white : c.accent)
+                        .withValues(alpha: isDark ? 0.07 : 0.06),
+                    baseBg,
+                  )
+                : baseBg;
+    final borderColor = _focused && active
+        ? c.accent
+        : widget.selected
+            ? c.accent.withValues(alpha: _hovered && active ? 0.82 : 0.55)
+            : _hovered && active
+                ? (Color.lerp(c.line, c.accent, 0.45) ?? c.line)
+                : c.line;
+    final fg = widget.selected || (_hovered && active) ? c.text : c.text2;
+    final chip = AnimatedScale(
+      scale: active && _pressed ? 0.97 : 1.0,
+      duration: const Duration(milliseconds: 90),
+      curve: Curves.easeOutCubic,
+      child: Material(
+        color: Colors.transparent,
+        borderRadius: borderRadius,
+        child: InkWell(
+          onTap: widget.onTap,
+          onHover:
+              active ? (value) => setState(() => _hovered = value) : null,
+          onHighlightChanged:
+              active ? (value) => setState(() => _pressed = value) : null,
+          onFocusChange: (value) => setState(() => _focused = value),
+          borderRadius: borderRadius,
+          hoverColor: Colors.transparent,
+          splashColor: Colors.transparent,
+          highlightColor: Colors.transparent,
+          focusColor: Colors.transparent,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 130),
+            curve: Curves.easeOutCubic,
+            constraints: BoxConstraints(minHeight: tokens.chipHeight),
+            padding: _scalePadding(widget.padding, tokens),
+            decoration: BoxDecoration(
+              color: bg,
+              borderRadius: borderRadius,
+              border: Border.all(color: borderColor),
             ),
-            border: Border.all(
-                color: selected ? c.accent.withValues(alpha: 0.55) : c.line),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              if (icon != null) ...<Widget>[
-                Icon(icon, size: tokens.font('icon', 14, 'size'), color: fg),
-                const SizedBox(width: 6),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                if (widget.icon != null) ...<Widget>[
+                  Icon(widget.icon,
+                      size: tokens.font('icon', 14, 'size'), color: fg),
+                  const SizedBox(width: 6),
+                ],
+                Flexible(
+                  child: Text(
+                    widget.label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: fg,
+                      fontSize:
+                          tokens.font('label', LauncherTokens.body, 'size'),
+                      fontWeight: tokens.fontWeight('label', 500),
+                    ),
+                  ),
+                ),
               ],
-              Text(label,
-                  style: TextStyle(
-                    color: fg,
-                    fontSize: tokens.font('label', LauncherTokens.body, 'size'),
-                    fontWeight: tokens.fontWeight('label', 500),
-                  )),
-            ],
+            ),
           ),
         ),
       ),
     );
+    return widget.tooltip == null
+        ? chip
+        : Tooltip(message: widget.tooltip!, child: chip);
   }
 }
 
 enum LauncherButtonKind { primary, ghost, top }
 
-class LauncherButton extends StatelessWidget {
+class LauncherButton extends StatefulWidget {
   const LauncherButton(
     this.label, {
     super.key,
@@ -458,106 +525,201 @@ class LauncherButton extends StatelessWidget {
   final bool showLabel;
 
   @override
+  State<LauncherButton> createState() => _LauncherButtonState();
+}
+
+class _LauncherButtonState extends State<LauncherButton> {
+  bool _hovered = false;
+  bool _pressed = false;
+  bool _focused = false;
+
+  @override
+  void didUpdateWidget(covariant LauncherButton oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.onPressed == null && (_hovered || _pressed)) {
+      _hovered = false;
+      _pressed = false;
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
     final c = LauncherTheme.of(context).colors;
     final tokens = LauncherTheme.of(context).tokens;
-    final enabled = onPressed != null;
-    Color bg;
-    Color fg;
-    double radius;
-    switch (kind) {
-      case LauncherButtonKind.primary:
-        bg = c.primaryBg;
-        fg = c.primaryFg;
-        radius = LauncherTokens.radiusButton;
-      case LauncherButtonKind.top:
-        bg = Colors.transparent;
-        fg = c.text2;
-        radius = LauncherTokens.radiusTopButton;
-      case LauncherButtonKind.ghost:
-        bg = c.ghostBg;
-        fg = danger ? c.bad : c.text2;
-        radius = LauncherTokens.radiusButton;
-    }
-    final edge = padding ??
-        (kind == LauncherButtonKind.top
+    final enabled = widget.onPressed != null;
+    final isDark = c.bg.computeLuminance() < 0.5;
+    final style = tokens.buttonStyle;
+    final isTop = widget.kind == LauncherButtonKind.top;
+    final isPrimaryFilled = widget.kind == LauncherButtonKind.primary &&
+        style != 'text' &&
+        style != 'outline' &&
+        style != 'ghost';
+    final isTransparentStyle = isTop || style == 'text' || style == 'outline';
+    final edge = widget.padding ??
+        (isTop
             ? LauncherTokens.padTopButton
-            : kind == LauncherButtonKind.primary
+            : widget.kind == LauncherButtonKind.primary
                 ? LauncherTokens.padPrimary
                 : LauncherTokens.padGhost);
     final scaledEdge = _scalePadding(edge, tokens);
-    final chrome = tokens;
-    final scaledRadius = kind == LauncherButtonKind.top
-        ? tokens.radius(radius)
-        : chrome.buttonRadius;
-    final style = chrome.buttonStyle;
-    if (kind != LauncherButtonKind.top) {
-      if (style == 'text') {
+    final scaledRadius = isTop
+        ? tokens.radius(LauncherTokens.radiusTopButton)
+        : tokens.buttonRadius;
+    final borderRadius = BorderRadius.circular(scaledRadius);
+
+    final baseBg = isPrimaryFilled
+        ? (widget.danger ? c.bad : c.primaryBg)
+        : isTransparentStyle
+            ? Colors.transparent
+            : c.ghostBg;
+    final fg = isPrimaryFilled
+        ? (widget.danger
+            ? (c.bad.computeLuminance() > 0.35
+                ? const Color(0xFF0A0F16)
+                : Colors.white)
+            : c.primaryFg)
+        : widget.danger
+            ? c.bad
+            : (enabled && (_hovered || _pressed) ? c.text : c.text2);
+
+    Color bg;
+    if (!enabled) {
+      bg = baseBg;
+    } else if (isPrimaryFilled) {
+      if (_pressed) {
+        bg = Color.lerp(baseBg, Colors.black, 0.14) ?? baseBg;
+      } else if (_hovered) {
+        bg = baseBg.computeLuminance() > 0.85
+            ? (Color.lerp(baseBg, c.accent, 0.14) ?? baseBg)
+            : (Color.lerp(baseBg, Colors.white, 0.12) ?? baseBg);
+      } else {
+        bg = baseBg;
+      }
+    } else if (isTransparentStyle) {
+      if (_pressed) {
+        bg = (widget.danger ? c.bad : (isDark ? Colors.white : Colors.black))
+            .withValues(alpha: widget.danger ? 0.16 : (isDark ? 0.12 : 0.08));
+      } else if (_hovered) {
+        bg = (widget.danger ? c.bad : (isDark ? Colors.white : Colors.black))
+            .withValues(alpha: widget.danger ? 0.10 : (isDark ? 0.08 : 0.05));
+      } else {
         bg = Colors.transparent;
       }
-      if (style == 'outline') {
-        bg = Colors.transparent;
-      }
-      if (style == 'ghost') {
-        bg = c.ghostBg;
+    } else {
+      if (_pressed) {
+        bg = Color.alphaBlend(
+          (widget.danger ? c.bad : (isDark ? Colors.white : Colors.black))
+              .withValues(alpha: widget.danger ? 0.16 : (isDark ? 0.10 : 0.07)),
+          baseBg,
+        );
+      } else if (_hovered) {
+        bg = Color.alphaBlend(
+          (widget.danger ? c.bad : (isDark ? Colors.white : c.accent))
+              .withValues(alpha: widget.danger ? 0.10 : (isDark ? 0.06 : 0.05)),
+          baseBg,
+        );
+      } else {
+        bg = baseBg;
       }
     }
+
+    Color borderColor;
+    if (_focused && enabled) {
+      borderColor = widget.danger ? c.bad : c.accent;
+    } else if (isPrimaryFilled) {
+      borderColor = _hovered && enabled
+          ? (baseBg.computeLuminance() > 0.6
+              ? c.accent.withValues(alpha: 0.45)
+              : Colors.white.withValues(alpha: 0.24))
+          : Colors.transparent;
+    } else if (!isTop && style == 'outline') {
+      borderColor = widget.danger ? c.bad : c.accent;
+    } else if (isTop || style == 'text' || style == 'ghost') {
+      borderColor =
+          _hovered && enabled ? c.line.withValues(alpha: 0.85) : Colors.transparent;
+    } else {
+      borderColor = _hovered && enabled
+          ? (widget.danger
+              ? c.bad.withValues(alpha: 0.55)
+              : (Color.lerp(c.line, c.accent, 0.45) ?? c.line))
+          : c.line;
+    }
+
+    final shadows = isPrimaryFilled && enabled && !_pressed
+        ? <BoxShadow>[
+            BoxShadow(
+              color: (widget.danger
+                      ? c.bad
+                      : (isDark ? c.accent : c.primaryBg))
+                  .withValues(alpha: _hovered ? 0.26 : (isDark ? 0.14 : 0.12)),
+              blurRadius: _hovered ? 12 : 5,
+              offset: Offset(0, _hovered ? 3 : 1),
+            ),
+          ]
+        : const <BoxShadow>[];
+
     return Opacity(
       opacity: enabled ? 1 : 0.43,
-      child: Material(
-        color: bg,
-        borderRadius: BorderRadius.circular(scaledRadius),
-        child: InkWell(
-          onTap: onPressed,
-          borderRadius: BorderRadius.circular(scaledRadius),
-          hoverColor: kind == LauncherButtonKind.primary
-              ? c.primaryHover
-              : c.ghostHover,
-          child: Container(
-            constraints: BoxConstraints(
-                minWidth: minWidth ?? 0, minHeight: tokens.buttonHeight),
-            padding: scaledEdge,
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(scaledRadius),
-              border: kind == LauncherButtonKind.top ||
-                      style == 'text' ||
-                      style == 'ghost'
-                  ? null
-                  : Border.all(color: style == 'outline' ? c.accent : c.line),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: <Widget>[
-                if (icon != null) ...<Widget>[
-                  Icon(icon, size: 15, color: fg),
-                  const SizedBox(width: 6),
-                ],
-                if (showLabel)
-                  Flexible(
-                    child: Text(
-                      label,
-                      maxLines: 1,
-                      softWrap: false,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: fg,
-                        fontSize: LauncherTheme.of(context)
-                            .tokens
-                            .font('control', LauncherTokens.control, 'size'),
-                        fontWeight: LauncherTheme.of(context)
-                            .tokens
-                            .fontWeight('control', 600),
-                        height: LauncherTheme.of(context)
-                            .tokens
-                            .font('control', 1.2, 'lineHeight'),
-                        letterSpacing: LauncherTheme.of(context)
-                            .tokens
-                            .font('control', 0, 'letterSpacing'),
+      child: AnimatedScale(
+        scale: enabled && _pressed ? 0.97 : 1.0,
+        duration: const Duration(milliseconds: 90),
+        curve: Curves.easeOutCubic,
+        child: Material(
+          color: Colors.transparent,
+          borderRadius: borderRadius,
+          child: InkWell(
+            onTap: widget.onPressed,
+            onHover:
+                enabled ? (value) => setState(() => _hovered = value) : null,
+            onHighlightChanged:
+                enabled ? (value) => setState(() => _pressed = value) : null,
+            onFocusChange: (value) => setState(() => _focused = value),
+            borderRadius: borderRadius,
+            hoverColor: Colors.transparent,
+            splashColor: Colors.transparent,
+            highlightColor: Colors.transparent,
+            focusColor: Colors.transparent,
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 130),
+              curve: Curves.easeOutCubic,
+              constraints: BoxConstraints(
+                  minWidth: widget.minWidth ?? 0,
+                  minHeight: tokens.buttonHeight),
+              padding: scaledEdge,
+              decoration: BoxDecoration(
+                color: bg,
+                borderRadius: borderRadius,
+                border: Border.all(color: borderColor),
+                boxShadow: shadows,
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: <Widget>[
+                  if (widget.icon != null) ...<Widget>[
+                    Icon(widget.icon, size: 15, color: fg),
+                    if (widget.showLabel) const SizedBox(width: 6),
+                  ],
+                  if (widget.showLabel)
+                    Flexible(
+                      child: Text(
+                        widget.label,
+                        maxLines: 1,
+                        softWrap: false,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: fg,
+                          fontSize:
+                              tokens.font('control', LauncherTokens.control, 'size'),
+                          fontWeight: tokens.fontWeight('control', 600),
+                          height: tokens.font('control', 1.2, 'lineHeight'),
+                          letterSpacing:
+                              tokens.font('control', 0, 'letterSpacing'),
+                        ),
                       ),
                     ),
-                  ),
-              ],
+                ],
+              ),
             ),
           ),
         ),

@@ -250,21 +250,34 @@ test('validateFeed 本身有效：合法示例通过，越界/越权示例被拒
   }
 });
 
-test('发布工具与 Flutter 客户端指向同一仓库 Banan1cee/whale_girl', () => {
+test('发布工具与 Flutter 客户端指向当前维护仓库 cheney1211/whale_girl', () => {
   const tool = require('../scripts/announce.js');
-  assert.equal(tool.REPO, 'Banan1cee/whale_girl');
+  assert.equal(tool.REPO, 'cheney1211/whale_girl');
   assert.ok(!read('scripts/announce.js').includes('whalegirl12/whale_girl'), '临时仓库常量不能残留');
+  assert.ok(!read('scripts/announce.js').includes('Banan1cee/whale_girl'), '原仓库常量不能残留');
 
   const dart = read('launcher_flutter/lib/data/api/launcher_announcements.dart');
   for (const source of [
-    'raw.githubusercontent.com/Banan1cee/whale_girl/main/website/content/announcements.json',
-    'cdn.jsdelivr.net/gh/Banan1cee/whale_girl@main/website/content/announcements.json',
-    'wgirl.zyyc.cc/content/announcements.json',
+    'raw.githubusercontent.com/cheney1211/whale_girl/main/website/content/announcements.json',
+    'cdn.jsdelivr.net/gh/cheney1211/whale_girl@main/website/content/announcements.json',
   ]) {
     assert.ok(dart.includes(source), `Flutter 公告源缺少 ${source}`);
   }
   assert.ok(
+    !dart.includes('raw.githubusercontent.com/Banan1cee/whale_girl/main/website/content/announcements.json'),
+    'Flutter 默认公告源不应再拉取原仓库',
+  );
+  assert.ok(
+    !dart.includes('wgirl.zyyc.cc/content/announcements.json'),
+    'Flutter 默认公告源不应再拉取原官网',
+  );
+  assert.ok(
     read('scripts/announce.js').includes('https://github.com/${REPO}/compare/main...${branch}?expand=1'),
     'PR 链接必须由同一仓库常量生成',
   );
+
+  const feed = JSON.parse(read(FEED));
+  const ids = feed.announcements.map((item) => item.id);
+  assert.ok(ids.includes('2026-12-personal-fork-notice'), '公告须包含独立修改版声明');
+  assert.ok(ids.includes('2026-12-wechat-compatibility-notice'), '公告须保留微信兼容性提醒');
 });

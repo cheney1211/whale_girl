@@ -103,10 +103,10 @@ class LauncherUpdate {
   final int manifestVersion;
   final UpdatePolicySpec policySpec;
   String get message => policySpec.message;
-  static const releases = 'https://github.com/Banan1cee/whale_girl/releases';
+  static const releases = 'https://github.com/cheney1211/whale_girl/releases';
   static const _sources = [
     '$releases/latest/download/release-manifest.json',
-    'https://raw.githubusercontent.com/Banan1cee/whale_girl/main/release-manifest.json',
+    'https://raw.githubusercontent.com/cheney1211/whale_girl/main/release-manifest.json',
   ];
   static final _version = RegExp(r'^\d{1,9}\.\d{1,9}(?:\.\d{1,9}){0,2}$');
 
@@ -274,30 +274,10 @@ class LauncherUpdate {
 
   static Future<LauncherUpdate?> _platformRelease() async {
     final platform = currentPlatform;
-    const base = 'https://wgirl.zyyc.cc/updates';
     if (platform == 'windows') {
-      // 官网可能晚于发布页同步。用主仓库的清单序号比较，不能让旧目录抢先决定结果。
-      return await fetch(windowsFeed: '$base/windows.json') ??
+      // 仅核对当前维护仓库的发布页与主线清单，避免回连原仓库官网误触发上游安装包覆盖。
+      return await fetch() ??
           (throw const FormatException('无法读取当前平台更新清单'));
-    }
-    final raw = await firstValidFeed(
-        ['$base/${platform == 'linux' ? 'linux-desktop' : platform}.json'],
-        (raw) => raw,
-        const Duration(seconds: 4));
-    if (raw != null) {
-      try {
-        final data = jsonDecode(raw);
-        if (data is Map &&
-            data['platform'] == platform &&
-            data.containsKey('latest') &&
-            data['latest'] == null) {
-          return null;
-        }
-        final release = fromFeed(raw, platform);
-        if (release != null) return release;
-      } on FormatException {
-        // 部署期间可能收到 HTML，按清单不可用处理。
-      }
     }
     throw const FormatException('无法读取当前平台更新清单');
   }
