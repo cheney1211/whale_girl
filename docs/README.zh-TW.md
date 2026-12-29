@@ -9,35 +9,29 @@
 <p align="center">住在你電腦裡的 AI 微信夥伴，會接梗、記事，還會傳貼圖。</p>
 
 <p align="center">
-  <a href="https://github.com/Banan1cee/whale_girl/releases/latest"><img src="https://img.shields.io/github/v/release/Banan1cee/whale_girl" alt="GitHub Release"></a>
-  <a href="https://github.com/Banan1cee/whale_girl/actions/workflows/tests.yml"><img src="https://github.com/Banan1cee/whale_girl/actions/workflows/tests.yml/badge.svg?branch=main" alt="CI"></a>
-  <a href="https://github.com/Banan1cee/whale_girl/stargazers"><img src="https://img.shields.io/github/stars/Banan1cee/whale_girl?style=flat-square&amp;label=Stars" alt="GitHub Stars"></a>
+  <a href="https://github.com/cheney1211/whale_girl/releases"><img src="https://img.shields.io/github/v/release/cheney1211/whale_girl" alt="GitHub Release"></a>
+  <a href="https://github.com/cheney1211/whale_girl/actions/workflows/tests.yml"><img src="https://github.com/cheney1211/whale_girl/actions/workflows/tests.yml/badge.svg?branch=main" alt="CI"></a>
+  <a href="https://github.com/cheney1211/whale_girl/stargazers"><img src="https://img.shields.io/github/stars/cheney1211/whale_girl?style=flat-square&amp;label=Stars" alt="GitHub Stars"></a>
   <a href="../LICENSE"><img src="https://img.shields.io/badge/License-AGPL%20v3-blue.svg" alt="AGPL-3.0-only"></a>
 </p>
 
-<p align="center"><a href="https://github.com/Banan1cee/whale_girl/releases/latest"><strong>下載 Windows 安裝程式</strong></a> · <a href="https://wgirl.zyyc.cc/">官網</a> · <a href="接入微信.md">使用指南</a> · <a href="https://github.com/Banan1cee/whale_girl/issues">回報問題</a></p>
+<p align="center"><a href="https://github.com/cheney1211/whale_girl/releases"><strong>下載 Windows 安裝程式</strong></a> · <a href="https://wgirl.zyyc.cc/">原作者官網/教學</a> · <a href="接入微信.md">使用指南</a> · <a href="https://github.com/cheney1211/whale_girl/issues">回報問題</a></p>
 
-## 鯨鯨回家了
+## 獨立修改版說明
 
-<img align="right" width="166" src="images/readme/thanks.webp" alt="謝謝你一直陪著鯨鯨">
+<img align="right" width="166" src="images/readme/thanks.webp" alt="致謝原專案與社群貢獻者">
 
-儲存庫打不開的那段時間，我心裡其實挺沒底的。換了地址，我不知道還有多少人能找到鯨鯨，也不知道大家還願不願意陪我繼續折騰這條魚。
+本儲存庫是基於 **AGPL-3.0-only** 開源專案 **[Banan1cee/whale_girl](https://github.com/Banan1cee/whale_girl)** 個人修改並獨立維護的版本，**並非原儲存庫官方發行版**。
 
-這段時間，我最想謝謝的，是那些遇到問題之後還願意回來告訴我一聲的朋友。有時候我以為修好了，你們裝上補丁，試了幾輪，又帶著截圖和日誌回來，告訴我第一條能發了，過一會兒還是會卡。還有人在群裡幫新人找安裝程式、一步步教他們配置，也有人跟到臨時儲存庫，繼續寫程式碼、提 PR。
+主要獨立調整包含：加固微信 4.2+ 後台貼圖/圖片與語音傳送（相容空桌面、動態桌布、托盤狀態及連點工作列等干擾）、重構 Flutter 啟動器按鈕懸浮與按壓互動回饋（移除贊助入口並標註原作者官網），以及將啟動器更新檢查與公告來源切換至當前儲存庫 `cheney1211/whale_girl`（外掛市集仍保留相容 `Muzi0336/WG-plugins`）。
 
-大家明明只是想養條魚，最後卻陪我一起修了這麼久的魚。謝謝你們這段時間的不離不棄。
-
-今天終於把鯨鯨接回來了。能重新開啟這個儲存庫，我很開心。更開心的是，回來還能見到你們。
-
-—— Banan1cee
-
-> **主儲存庫已恢復。** [4.6.3.1](https://github.com/whalegirl12/whale_girl/releases/tag/windows-v4.6.3.1) 是臨時儲存庫的最後一個版本。今後請到 [Banan1cee/whale_girl](https://github.com/Banan1cee/whale_girl) 下載更新、回報問題或提交程式碼。
+> **問題回報說明：** 使用本儲存庫版本遇到問題請至 [cheney1211/whale_girl Issues](https://github.com/cheney1211/whale_girl/issues) 回報，請勿向原儲存庫反饋。如需官方版本與原版教學，請前往 [Banan1cee/whale_girl](https://github.com/Banan1cee/whale_girl) 或原專案官網 [wgirl.zyyc.cc](https://wgirl.zyyc.cc/)。
 
 ## 快速開始
 
 準備一臺 Windows 10 或 11 電腦，登入微信 4.x，建議先用小號試聊。微信和鯨鯨用相同權限開啟。安裝路徑儘量只用英文和數字，例如 `D:\WhaleGirl`。
 
-1. 開啟 [Releases](https://github.com/Banan1cee/whale_girl/releases/latest)，下載並執行 `whale-girl-<版本>-setup.exe`。首次安裝選完整包。
+1. 開啟本儲存庫 [Releases](https://github.com/cheney1211/whale_girl/releases)，下載並執行 `whale-girl-<版本>-setup.exe`。首次安裝選完整包。
 2. 按兩下桌面上的「鯨鯨」，在「設定」裡選擇模型，按需填寫 API Key。
 3. 開啟「微信橋接」，選中剛登入的微信帳號，點選「啟動」。
 4. 在「狀態」裡確認核心和橋接都已執行。換另一個微信號給它發一句「在嗎？」。
@@ -45,7 +39,7 @@
 
 支援 DeepSeek、智譜 GLM、矽基流動、通義千問、豆包、OpenCode 和相容 OpenAI 的服務。也可以接入 Ollama 等本地服務，無需鑑權時可留空金鑰。
 
-> **從舊版升級**　如果還在用 4.6.3 或更早版本，請點選「檢查更新」。沒有提示時先備份 `data/` 和 `config.json`，退出鯨鯨後用[主儲存庫完整包](https://github.com/Banan1cee/whale_girl/releases/latest)覆蓋安裝到原目錄。
+> **從原儲存庫版本切換**　若此前安裝的是原專案官方版本，請先備份 `data/` 和 `config.json`，退出鯨鯨後使用本儲存庫 [Releases](https://github.com/cheney1211/whale_girl/releases) 中的完整包覆蓋安裝一次，即可切換至當前更新與公告通道。
 
 ## 鯨鯨會做什麼？
 
@@ -155,7 +149,7 @@ Linux 程式碼基線提供統一 Runtime Supervisor、CLI、Flutter/Web 控制�
 | [外掛市集規範](插件市场规范.md) | 安裝、授權、來源校驗與風險 |
 | [外掛安全檢測](插件安全检测.md) | 市場檢查與溯源能夠證明什麼 |
 | [外掛下載指南](插件下载指南.md) | 安裝、更新、啟用與解除安裝外掛 |
-| [更新記錄](CHANGELOG.md) | Windows 主線完整版本變更（含 4.4 Flutter 與 4.5 貼圖） |
+| [更新記錄](CHANGELOG.md) | 本儲存庫 Windows 主線變更（原儲存庫 `4.9.3` 及更早歷史見 [CHANGELOG-upstream.md](CHANGELOG-upstream.md)） |
 | [Linux 更新記錄](linux/CHANGELOG.md) | Linux 獨立版本線 |
 | [Docker 更新記錄](docker/CHANGELOG.md) | Docker 獨立版本線 |
 
@@ -215,12 +209,13 @@ whale-girl/
 
 ## 下載與簽名
 
-只從 [GitHub Releases](https://github.com/Banan1cee/whale_girl/releases) 下載安裝程式。請核對 Release 中的版本、附件和 `SHA256SUMS.txt`，校驗命令見 [DOWNLOAD.md](DOWNLOAD.md)。
+只從本儲存庫 [GitHub Releases](https://github.com/cheney1211/whale_girl/releases)（或 Actions 建置產物）下載安裝程式。請核對 Release 中的版本、附件和 `SHA256SUMS.txt`，校驗命令見 [DOWNLOAD.md](DOWNLOAD.md)。
 
-當前公開發行包尚未完成生產簽名，Windows 可能顯示「未知釋出者」。簽名規則見 [CODE_SIGNING_POLICY.md](CODE_SIGNING_POLICY.md)。
+當前發行包未進行生產簽名，Windows 可能顯示「未知釋出者」。簽名規則見 [CODE_SIGNING_POLICY.md](CODE_SIGNING_POLICY.md)。
 
 ## 致謝
 
+- **[Banan1cee/whale_girl](https://github.com/Banan1cee/whale_girl)**：原專案「鯨鯨 Whale Girl」作者 Banan1cee 與全體上游貢獻者，本儲存庫是在原專案基礎上進行的個人修改與獨立維護版本。
 - 鯨鯨圖示的原型由 **上善无形** 創作。本專案圖示是在其原創角色基礎上的二創作品，詳見 [NOTICE.md](NOTICE.md)。
 - **[wechatauto-replica](https://github.com/fanyuantaier/wechatauto-replica)**（Apache-2.0）是 Windows 微信 4.x 自動化庫。固定副本位於 `vendor/wechatauto/`。
 - **[wxauto](https://github.com/cluic/wxauto)**（Apache-2.0）是 Windows 微信自動化專案，為 `wechatauto-replica` 提供了思路與介面基礎。

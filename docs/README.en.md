@@ -9,38 +9,36 @@
 <p align="center">An AI companion for WeChat that runs on your computer, remembers your stories and replies with stickers.</p>
 
 <p align="center">
-  <a href="https://github.com/Banan1cee/whale_girl/releases/latest"><img src="https://img.shields.io/github/v/release/Banan1cee/whale_girl" alt="GitHub Release"></a>
-  <a href="https://github.com/Banan1cee/whale_girl/actions/workflows/tests.yml"><img src="https://github.com/Banan1cee/whale_girl/actions/workflows/tests.yml/badge.svg?branch=main" alt="CI"></a>
-  <a href="https://github.com/Banan1cee/whale_girl/stargazers"><img src="https://img.shields.io/github/stars/Banan1cee/whale_girl?style=flat-square&amp;label=Stars" alt="GitHub Stars"></a>
+  <a href="https://github.com/cheney1211/whale_girl/releases"><img src="https://img.shields.io/github/v/release/cheney1211/whale_girl" alt="GitHub Release"></a>
+  <a href="https://github.com/cheney1211/whale_girl/actions/workflows/tests.yml"><img src="https://github.com/cheney1211/whale_girl/actions/workflows/tests.yml/badge.svg?branch=main" alt="CI"></a>
+  <a href="https://github.com/cheney1211/whale_girl/stargazers"><img src="https://img.shields.io/github/stars/cheney1211/whale_girl?style=flat-square&amp;label=Stars" alt="GitHub Stars"></a>
   <a href="../LICENSE"><img src="https://img.shields.io/badge/License-AGPL%20v3-blue.svg" alt="AGPL-3.0-only"></a>
 </p>
 
-<p align="center"><a href="https://github.com/Banan1cee/whale_girl/releases/latest"><strong>Download for Windows</strong></a> · <a href="https://wgirl.zyyc.cc/">Website</a> · <a href="接入微信.md">Setup guide</a> · <a href="https://github.com/Banan1cee/whale_girl/issues">Report an issue</a></p>
+<p align="center"><a href="https://github.com/cheney1211/whale_girl/releases"><strong>Download for Windows</strong></a> · <a href="https://wgirl.zyyc.cc/">Upstream Website</a> · <a href="接入微信.md">Setup guide</a> · <a href="https://github.com/cheney1211/whale_girl/issues">Report an issue</a></p>
 
-> **Version note:** This document also covers development features on the main branch (such as the built-in knowledge base and Linux / Docker). The current official installer is still 4.6.4; see [Releases](https://github.com/Banan1cee/whale_girl/releases/latest) for the features available in a published version.
+> **Version note:** This repository is an **independently maintained personal fork** of [Banan1cee/whale_girl](https://github.com/Banan1cee/whale_girl) (not an official upstream release). Versions continue from `4.10.0`; see this repository's [Releases](https://github.com/cheney1211/whale_girl/releases) and [Changelog](./CHANGELOG.md) for current builds and changes.
 
 A local-first AI companion for WeChat. She replies in group chats, remembers what people tell her, sends stickers, voice messages and daily diary entries, learns facts you teach her, and can wear a theme you like. Launching, settings, personas, the knowledge base, plugins and diagnostics all live in one Flutter launcher.
 
 Linux ships a code baseline with a unified Runtime Supervisor, the `whale-linux` CLI, desktop / Xvfb sessions, systemd, and headless / browser Docker; part of the Docker path has been verified. Official Linux support still depends on on-device certification on Ubuntu 24.04: real-account login and messaging, native systemd startup and long-term stability have not been certified yet. See [Linux deployment and acceptance](./linux-deployment.md).
 
-> **Just want to run it?** Download `whale-girl-<version>-setup.exe` from [Releases](https://github.com/Banan1cee/whale_girl/releases/latest).
+> **Just want to run it?** Download `whale-girl-<version>-setup.exe` from this repository's [Releases](https://github.com/cheney1211/whale_girl/releases) (or GitHub Actions artifacts).
 > The installer includes Node.js, Python 3.12 and the Flutter runtime, so no extra downloads are needed.
 
-## Whale Girl is home
+## About this personal fork
 
-<img align="right" width="166" src="images/readme/thanks.webp" alt="Thank you for staying with us">
+<img align="right" width="166" src="images/readme/thanks.webp" alt="Thanks to the upstream project and contributors">
 
-When the repository went offline, I wasn’t sure how many of you would find us again. I wondered whether anyone would still want to help me raise this little whale after we moved.
+This repository is a personal, independently maintained modification based on the **AGPL-3.0-only** open-source project **[Banan1cee/whale_girl](https://github.com/Banan1cee/whale_girl)**. It is **not** an official release from the upstream repository.
 
-I’m especially grateful to everyone who came back to tell me when something still didn’t work. Sometimes I thought I’d fixed a bug. You installed the patch, tried it a few times, then returned with screenshots and logs. “The first message went through. Leave it a while and it gets stuck again.” Others found installers for newcomers, walked them through setup or followed us to the temporary repository to keep writing code and submitting pull requests.
+Key fork changes include:
 
-You came here to raise a fish. Somehow you ended up helping me fix one, too. Thank you for sticking around.
+- **WeChat 4.2+ background delivery hardening** — restored and hardened background sticker/image (context-menu paste + background Enter) and voice delivery, fixing failures on empty desktops, live wallpapers, tray-minimized states, and repeated clicks on the taskbar or other windows during sending.
+- **Flutter launcher interaction polish** — reworked hover/focus/press states for the top-bar Start/Stop button, `LauncherButton`, `LauncherChip`, and Plugin Marketplace actions so hover highlights blend cleanly instead of covering buttons with an opaque gray block; removed the sponsor button and clearly labelled the upstream website link.
+- **Independent update & announcement feeds** — launcher update checks and announcements now point to `cheney1211/whale_girl` (decoupled from upstream releases and website feeds), while keeping compatibility with the community Plugin Marketplace (`Muzi0336/WG-plugins`).
 
-It feels good to bring Whale Girl home. It feels even better to see you here.
-
-— Banan1cee
-
-> **Our main repository is back.** [4.6.3.1](https://github.com/whalegirl12/whale_girl/releases/tag/windows-v4.6.3.1) was the last release in the temporary repository. Visit [Banan1cee/whale_girl](https://github.com/Banan1cee/whale_girl) for updates, bug reports and pull requests.
+> **Issues & upstream:** Please report issues with this fork in [cheney1211/whale_girl Issues](https://github.com/cheney1211/whale_girl/issues) rather than the upstream repository. For official upstream builds and documentation, visit [Banan1cee/whale_girl](https://github.com/Banan1cee/whale_girl) or [wgirl.zyyc.cc](https://wgirl.zyyc.cc/).
 
 ## Requirements
 
@@ -53,7 +51,7 @@ It feels good to bring Whale Girl home. It feels even better to see you here.
 
 ## Install and first run
 
-1. Download `whale-girl-<version>-setup.exe` from [Releases](https://github.com/Banan1cee/whale_girl/releases/latest) and run it.
+1. Download `whale-girl-<version>-setup.exe` from this repository's [Releases](https://github.com/cheney1211/whale_girl/releases) and run it.
 2. Open the **Whale Girl** desktop shortcut.
 3. Open **Settings → API access**, choose a model provider, and enter an API key if required. Ollama and other local endpoints need no key when they don't require authentication. Vision, voice recognition and search can each be configured on their own tabs on the same page.
 4. Open **Persona**, fill in her name, how she addresses you, personality and so on, and add one or more owners under **Owner accounts** (WeChat internal IDs are recommended). For long-term material, add or import TXT / Markdown entries under **Context & memory → Knowledge**; the private / group history limits and clearing one conversation's memory are in the same section.
@@ -110,8 +108,8 @@ See [Sticker making and sharing](./表情包制作与分享.md) (Chinese) for an
 
 ## Updates and stopping
 
-- **Migrating from the old repository:** Older installations still check the old repository. Back up `data/` and `config.json`, then run the installer from Releases over the existing installation once.
-- **Update**: open **Check for updates** in the launcher. It reads `release-manifest.json`, downloads the official installer, verifies SHA256, and installs over the old version. `data/` and `config.json` are preserved.
+- **Switching from an upstream build:** Installations from the upstream repository still check upstream for updates. Back up `data/` and `config.json`, then install once over your existing directory using an installer from this repository's Releases.
+- **Update**: open **Check for updates** in the launcher. It reads `release-manifest.json` from this repository, downloads the installer, verifies SHA256, and installs over the old version. `data/` and `config.json` are preserved.
 - **Stop**: press **Stop** in the launcher, then close it. The kernel and bridge stop together.
 - **Optional cleanup**: after closing the launcher, run `powershell -File scripts\stop-all.ps1` if a process is left behind. It writes `data\PAUSED` so nothing restarts automatically.
 - **Resume**: open `WhaleLauncher.exe` and press **Start**; the pause marker is cleared.
@@ -202,7 +200,7 @@ Most linked guides are in Chinese.
 | [Privacy policy](./PRIVACY.md) | Local data, what leaves the machine and how to delete it |
 | [Third-party notices](./NOTICE.md) | Character asset sources and third-party licences |
 | [Feature log troubleshooting](./功能日志.md) | Log tags on the Diagnostics page and troubleshooting steps |
-| [Changelog](./CHANGELOG.md) | Complete Windows main-line history |
+| [Changelog](./CHANGELOG.md) | Windows changes in this fork (upstream history up to `4.9.3` is archived in [CHANGELOG-upstream.md](./CHANGELOG-upstream.md)) |
 | [Linux changelog](./linux/CHANGELOG.md) / [Docker changelog](./docker/CHANGELOG.md) | Independent release lines |
 | [Fixed issues and regressions](./BUGS.md) | Fixed issues and regression test records |
 
@@ -305,14 +303,15 @@ To the extent permitted by applicable law, third-party plugins are provided as-i
 
 ## Download
 
-Only download installers from **GitHub Releases**: <https://github.com/Banan1cee/whale_girl/releases>. Checksums and verification commands are in [`docs/DOWNLOAD.md`](./DOWNLOAD.md).
+Only download installers for this fork from **GitHub Releases**: <https://github.com/cheney1211/whale_girl/releases> (or its GitHub Actions artifacts). Checksums and verification commands are in [`docs/DOWNLOAD.md`](./DOWNLOAD.md).
 
 ## Code signing policy
 
-Current release builds are **not signed yet**, so Windows may show "Unknown publisher". Verify `SHA256SUMS.txt` from the release before installing. The signing policy is in [`docs/CODE_SIGNING_POLICY.md`](./CODE_SIGNING_POLICY.md); the privacy policy is in [`docs/PRIVACY.md`](./PRIVACY.md).
+Builds in this fork are **not signed**, so Windows may show "Unknown publisher". Verify `SHA256SUMS.txt` from the release before installing. The signing policy is in [`docs/CODE_SIGNING_POLICY.md`](./CODE_SIGNING_POLICY.md); the privacy policy is in [`docs/PRIVACY.md`](./PRIVACY.md).
 
 ## Acknowledgements
 
+- **[Banan1cee/whale_girl](https://github.com/Banan1cee/whale_girl)** — the original Whale Girl project by Banan1cee and upstream contributors, on which this independently maintained fork is based.
 - **Character author 上善无形** — the Whale Girl icon is a derivative work based on their original character. See [`docs/NOTICE.md`](./NOTICE.md).
 - **[wechatauto-replica](https://github.com/fanyuantaier/wechatauto-replica)** (Apache-2.0) — Windows WeChat 4.x automation library. A pinned copy lives in `vendor/wechatauto/`; build-time and runtime patches are kept outside the upstream source.
 - **[wxauto](https://github.com/cluic/wxauto)** (Apache-2.0) — the original Windows WeChat automation project whose approach inspired `wechatauto-replica`.

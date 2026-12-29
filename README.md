@@ -9,37 +9,35 @@
 <p align="center">住在你电脑里的 AI 微信伙伴，会接梗、记事，还会发表情包。</p>
 
 <p align="center">
-  <a href="https://github.com/Banan1cee/whale_girl/releases/latest"><img src="https://img.shields.io/github/v/release/Banan1cee/whale_girl" alt="GitHub Release"></a>
-  <a href="https://github.com/Banan1cee/whale_girl/actions/workflows/tests.yml"><img src="https://github.com/Banan1cee/whale_girl/actions/workflows/tests.yml/badge.svg?branch=main" alt="CI"></a>
-  <a href="https://github.com/Banan1cee/whale_girl/stargazers"><img src="https://img.shields.io/github/stars/Banan1cee/whale_girl?style=flat-square&amp;label=Stars" alt="GitHub Stars"></a>
+  <a href="https://github.com/cheney1211/whale_girl/releases"><img src="https://img.shields.io/github/v/release/cheney1211/whale_girl" alt="GitHub Release"></a>
+  <a href="https://github.com/cheney1211/whale_girl/actions/workflows/tests.yml"><img src="https://github.com/cheney1211/whale_girl/actions/workflows/tests.yml/badge.svg?branch=main" alt="CI"></a>
+  <a href="https://github.com/cheney1211/whale_girl/stargazers"><img src="https://img.shields.io/github/stars/cheney1211/whale_girl?style=flat-square&amp;label=Stars" alt="GitHub Stars"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-AGPL%20v3-blue.svg" alt="AGPL-3.0-only"></a>
 </p>
 
-<p align="center"><a href="https://github.com/Banan1cee/whale_girl/releases/latest"><strong>下载 Windows 安装包</strong></a> · <a href="https://wgirl.zyyc.cc/">官网</a> · <a href="docs/接入微信.md">使用指南</a> · <a href="https://github.com/Banan1cee/whale_girl/issues">反馈问题</a></p>
+<p align="center"><a href="https://github.com/cheney1211/whale_girl/releases"><strong>下载 Windows 安装包</strong></a> · <a href="https://wgirl.zyyc.cc/">原作者官网/教程</a> · <a href="docs/接入微信.md">使用指南</a> · <a href="https://github.com/cheney1211/whale_girl/issues">反馈问题</a></p>
 
-> **版本说明：** 本文也介绍主分支正在开发的能力（如内置知识库和 Linux / Docker）。当前正式安装包仍为 4.6.4，具体可用功能请以 [Releases](https://github.com/Banan1cee/whale_girl/releases/latest) 的版本说明为准。
+> **版本说明：** 本仓库为基于开源项目 [Banan1cee/whale_girl](https://github.com/Banan1cee/whale_girl) 的**个人修改与独立维护版本**（非原仓库官方发行版），版本号从 `4.10.0` 延续演进，具体安装包与变更请以本仓库 [Releases](https://github.com/cheney1211/whale_girl/releases) 与 [更新记录](docs/CHANGELOG.md) 为准。
 
 鲸鲸是一个运行在本机的 AI 微信伙伴。她能在群聊里接话，记住聊过的事情，也能发送表情包、语音和每日日记；还可以学习你教给她的知识，换上喜欢的主题。启动、设置、人设、知识库、插件和诊断都集中在 Flutter 启动器中。
 
 Linux 提供统一 Runtime Supervisor、`whale-linux` 命令行、桌面 / Xvfb 会话、systemd 与 headless / browser Docker 的代码基线，其中 Docker 已做过部分链路验证。正式 Linux 支持仍以 Ubuntu 24.04 实机认证为准：真实账号登录与收发、原生 systemd 开机启动和长期稳定性尚待实测，详见 [Linux 部署与验收](docs/linux-deployment.md)。
 
-> 想直接使用，请到 [GitHub Releases](https://github.com/Banan1cee/whale_girl/releases/latest) 下载 `whale-girl-<版本>-setup.exe`。安装包已包含运行所需的 Node.js、Python 3.12 和 Flutter 运行库。
+> 想直接使用，请到本仓库 [GitHub Releases](https://github.com/cheney1211/whale_girl/releases)（或 Actions 构建产物）下载 `whale-girl-<版本>-setup.exe`。安装包已包含运行所需的 Node.js、Python 3.12 和 Flutter 运行库。
 
-## 鲸鲸回家了
+## 独立修改版说明
 
-<img align="right" width="166" src="docs/images/readme/thanks.webp" alt="谢谢你一直陪着鲸鲸">
+<img align="right" width="166" src="docs/images/readme/thanks.webp" alt="致谢原项目与社区贡献者">
 
-仓库打不开的那段时间，我心里其实挺没底的。换了地址，我不知道还有多少人能找到鲸鲸，也不知道大家还愿不愿意陪我继续折腾这条鱼。
+本仓库是基于 **AGPL-3.0-only** 开源项目 **[Banan1cee/whale_girl](https://github.com/Banan1cee/whale_girl)** 自行修改并独立维护的分支，**并非原仓库官方版本**。
 
-这段时间，我最想谢谢的，是那些遇到问题之后还愿意回来告诉我一声的朋友。有时候我以为修好了，你们装上补丁，试了几轮，又带着截图和日志回来，告诉我第一条能发了，过一会儿还是会卡。还有人在群里帮新人找安装包、一步步教他们配置，也有人跟到临时仓库，继续写代码、提 PR。
+本分支在原项目基础上的主要调整包括：
 
-大家明明只是想养条鱼，最后却陪我一起修了这么久的鱼。谢谢你们这段时间的不离不弃。
+- **微信 4.2+ 后台发送加固**：恢复并完善表情包/图片（后台右键粘贴 + 后台回车）与语音的后台发送路径；修复空桌面、动态壁纸、托盘收起状态及发送期间连点状态栏或其他窗口导致的误中止或发送失败。
+- **Flutter 启动器交互优化**：重构顶栏「启动 / 停止」主按钮与通用按钮、芯片、插件市场卡片按钮的悬浮/焦点/按压过渡反馈，修复原版悬浮被实心灰块覆盖的问题；移除侧边栏赞助入口并注明原作者官网。
+- **独立更新与公告通道**：启动器检查更新与公告拉取源已切换至当前仓库 `cheney1211/whale_girl`，与原仓库及原官网更新源解耦；插件市场仍保留社区插件仓库 `Muzi0336/WG-plugins` 兼容。
 
-今天终于把鲸鲸接回来了。能重新打开这个仓库，我很开心。更开心的是，回来还能见到你们。
-
-—— Banan1cee
-
-> **主仓库已恢复。** [4.6.3.1](https://github.com/whalegirl12/whale_girl/releases/tag/windows-v4.6.3.1) 是临时仓库的最后一个版本。今后请到 [Banan1cee/whale_girl](https://github.com/Banan1cee/whale_girl) 下载更新、反馈问题或提交代码。
+> **反馈与原项目说明：** 使用本仓库版本遇到问题，请在本仓库 [Issues](https://github.com/cheney1211/whale_girl/issues) 提交，**请勿向原仓库反馈**。如需使用原仓库官方版本或查阅完整官方教程，请访问 [Banan1cee/whale_girl](https://github.com/Banan1cee/whale_girl) 与原项目官网 [wgirl.zyyc.cc](https://wgirl.zyyc.cc/)。
 
 ## 运行环境
 
@@ -52,7 +50,7 @@ Linux 提供统一 Runtime Supervisor、`whale-linux` 命令行、桌面 / Xvfb 
 
 ## 快速开始
 
-1. 从 [Releases](https://github.com/Banan1cee/whale_girl/releases/latest) 下载并运行 Windows 安装包。
+1. 从本仓库 [Releases](https://github.com/cheney1211/whale_girl/releases) 下载并运行 Windows 安装包。
 2. 打开桌面上的「鲸鲸」快捷方式。
 3. 在「设置 → API 接入」中选择模型服务商并填写所需的 API Key；Ollama 等本地接口不要求鉴权时可留空。看图、语音识别与搜索可在同页对应页签单独配置。
 4. 打开「人设」，填写名字、称呼和性格等，并在「主人账号」中添加一位或多位主人（建议填微信内部 ID）。需要长期资料时，可在「上下文与记忆 → 知识库」添加条目或导入 TXT / Markdown；私聊 / 群聊历史条数、清空指定对话记忆也在这个分区。
@@ -109,8 +107,8 @@ Linux 提供统一 Runtime Supervisor、`whale-linux` 命令行、桌面 / Xvfb 
 
 ## 更新、停止与恢复
 
-- **旧版迁移**：仓库迁移前安装的版本仍会检查旧仓库。备份 `data/` 和 `config.json` 后，从官方 Releases 下载安装包并手动覆盖一次。
-- **检查更新**：在启动器中点击「检查更新」。程序会读取 `release-manifest.json`，下载官方安装包，校验 SHA-256 后覆盖安装；`data/` 和 `config.json` 默认保留。
+- **从原仓库版本切换**：之前安装的官方版本仍会检查原仓库。备份 `data/` 和 `config.json` 后，从本仓库 Releases 下载安装包覆盖安装一次，即可切换至当前维护仓库的更新与公告通道。
+- **检查更新**：在启动器中点击「检查更新」。程序会读取当前仓库的 `release-manifest.json`，下载安装包，校验 SHA-256 后覆盖安装；`data/` 和 `config.json` 默认保留。
 - **正常停止**：点击「停止」，然后关闭启动器。内核与桥接会一起退出。
 - **清理残留进程**：关闭启动器后如仍有进程，可运行 `powershell -File scripts\stop-all.ps1`。脚本会写入 `data\PAUSED`，阻止服务自动重启。
 - **恢复运行**：重新打开 `WhaleLauncher.exe` 并点击「启动」，暂停标记会被清除。
@@ -199,7 +197,7 @@ Linux 提供统一 Runtime Supervisor、`whale-linux` 命令行、桌面 / Xvfb 
 | [隐私政策](docs/PRIVACY.md) | 本机数据、外发范围与删除方式 |
 | [第三方署名与许可](docs/NOTICE.md) | 角色素材来源与第三方许可 |
 | [功能日志排查](docs/功能日志.md) | 启动器诊断页的日志标签与排查步骤 |
-| [更新记录](docs/CHANGELOG.md) | Windows 主线完整版本变更 |
+| [更新记录](docs/CHANGELOG.md) | 本仓库 Windows 主线变更（原仓库 `4.9.3` 及更早历史见 [CHANGELOG-upstream.md](docs/CHANGELOG-upstream.md)） |
 | [Linux 更新记录](docs/linux/CHANGELOG.md) / [Docker 更新记录](docs/docker/CHANGELOG.md) | 各自独立的版本线 |
 | [历史问题与回归](docs/BUGS.md) | 已修复问题和回归测试记录 |
 
@@ -287,12 +285,13 @@ node scripts/theme-dev.js serve ../my-theme 4173 # 本机预览
 
 ## 下载与签名
 
-只从 [GitHub Releases](https://github.com/Banan1cee/whale_girl/releases) 下载安装包。请核对 Release 中的版本、附件和 `SHA256SUMS.txt`，校验命令见 [DOWNLOAD.md](docs/DOWNLOAD.md)。
+只从本仓库 [GitHub Releases](https://github.com/cheney1211/whale_girl/releases)（或对应 GitHub Actions 构建产物）下载安装包。请核对 Release 中的版本、附件和 `SHA256SUMS.txt`，校验命令见 [DOWNLOAD.md](docs/DOWNLOAD.md)。
 
-当前公开发行包尚未完成生产签名，Windows 可能显示「未知发布者」。签名规则见 [CODE_SIGNING_POLICY.md](docs/CODE_SIGNING_POLICY.md)。
+当前发行包未进行生产代码签名，Windows 可能显示「未知发布者」。签名规则见 [CODE_SIGNING_POLICY.md](docs/CODE_SIGNING_POLICY.md)。
 
 ## 致谢
 
+- **[Banan1cee/whale_girl](https://github.com/Banan1cee/whale_girl)**：原项目「鲸鲸 Whale Girl」的作者 Banan1cee 及全体上游贡献者，本仓库是在原项目基础上进行的个人修改与独立维护版本。
 - **上善无形**：鲸鲸图标的原创角色作者。本项目图标是在其原创角色基础上的二创作品，详见 [NOTICE.md](docs/NOTICE.md)。
 - **[wechatauto-replica](https://github.com/fanyuantaier/wechatauto-replica)**（Apache-2.0）：Windows 微信 4.x 自动化库。固定副本位于 `vendor/wechatauto/`。
 - **[wxauto](https://github.com/cluic/wxauto)**（Apache-2.0）：Windows 微信自动化项目，为 `wechatauto-replica` 提供了思路与接口基础。
