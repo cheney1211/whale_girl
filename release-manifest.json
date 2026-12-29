@@ -1,23 +1,34 @@
 {
   "latest": "4.10.0",
-  "released_at": "2026-12-29T19:40:00Z",
+  "released_at": "2026-12-29T20:28:57Z",
   "force_after_hours": 12,
   "force": false,
   "force_from": null,
   "force_versions": [],
   "kill_below": null,
-  "message": "鲸鲸（个人维护版）4.10.0 已准备就绪：下载安装包覆盖安装即可，data 与 config.json 不受影响。",
-  "manifest_version": 30,
+  "message": "鲸鲸 4.10.0 已发布：下载安装包覆盖安装即可，data 与 config.json 不受影响。",
+  "manifest_version": 31,
   "channel": "stable",
   "update_warning": "",
   "update_warning_version": "",
   "platform": "windows",
-  "runtime_id": "1cc43771fe7c47c31b7ef7ddc42bbe86a1031580bd8a847ab9dbfa2ebba053fd",
+  "runtime_id": "cf1d2d1631417b5a05e2958b2af810ed6acbff55d27955f23ed398666f3fa218",
   "tag": "windows-v4.10.0",
-  "packages": {},
+  "packages": {
+    "full": {
+      "name": "whale-girl-4.10.0-setup.exe",
+      "bytes": 85904493,
+      "sha256": "d770a131bcb70b09ecf55f37eff678936653e25c92e71f79adda63c93e6b223b"
+    },
+    "slim": {
+      "name": "whale-girl-4.10.0-slim.exe",
+      "bytes": 37093687,
+      "sha256": "0d3e036d833a51c75577b145a83f96542e2a8bc92fced7928f011c69539f125a"
+    }
+  },
   "epoch": 1,
   "brand_latest": "4.10.0",
   "target": "4.10.0",
   "release_notes": "- 更新与公告切至当前维护仓库\n- 移除赞助入口并注明原作者官网\n- 重构按钮悬浮与按压交互效果\n- 修复启动按钮悬浮遮挡底色问题",
-  "release_details": "### 新增\n\n- 将启动器检查更新与公告拉取源切换至当前维护仓库（`cheney1211/whale_girl`），与原仓库及原官网更新源解耦，避免误拉上游覆盖安装包；插件市场仍保持兼容社区插件仓库（`Muzi0336/WG-plugins`）。\n- 更新公告内容：保留微信 4.x 桥接与权限兼容性排查提醒，并新增独立修改版声明，明确提示当前软件为个人修改并独立维护的版本，并非原仓库官方发行版。\n\n### 改进\n\n- 重构 Flutter 启动器按钮与悬浮交互：将全局 `ThemeData.hoverColor` 调整为半透明柔和叠层，为顶栏「启动 / 停止」及操作按钮、通用 `LauncherButton`、`LauncherChip`、折叠侧栏快捷按钮和插件市场卡片按钮增加平滑的悬浮/焦点/按压过渡动画、细腻边框高亮与克制光晕反馈，并区分运行中「停止」态与未运行「启动」态，同时兼容明暗模式与自定义主题皮肤。\n- 移除侧边栏「赞助」入口，保留「原作者官网/教程」入口并明确提示其指向原项目官网与使用教程。\n- 同步调整 `scripts/announce.js`、`scripts/privacy-scan.js` 二进制源码托管白名单及 `.github/workflows/installer.yml` 历史 Release 查询仓库；将原仓库 `4.9.3` 及更早更新记录归档至 `docs/CHANGELOG-upstream.md`。\n\n### 修复\n\n- 修复顶栏「启动」按钮、`MarketAction` 主按钮及部分 `LauncherChip` 因继承不透明全局 `hoverColor` 导致鼠标悬浮时被灰黑色/灰白色实心方块完全覆盖的问题。"
+  "release_details": "### 新增\n\n- 将启动器检查更新与公告拉取源切换至当前维护仓库（`cheney1211/whale_girl`），与原仓库及原官网更新源解耦，避免误拉上游覆盖安装包；插件市场仍保持兼容社区插件仓库（`Muzi0336/WG-plugins`）。\n- 更新公告内容：保留微信 4.x 桥接与权限兼容性排查提醒，并新增独立修改版声明，明确提示当前软件为个人修改并独立维护的版本，并非原仓库官方发行版。\n\n### 改进\n\n- 重构 Flutter 启动器按钮与悬浮交互：将全局 `ThemeData.hoverColor` 调整为半透明柔和叠层，为顶栏「启动 / 停止」及操作按钮、通用 `LauncherButton`、`LauncherChip`、折叠侧栏快捷按钮和插件市场卡片按钮增加平滑的悬浮/焦点/按压过渡动画、细腻边框高亮与克制光晕反馈，并区分运行中「停止」态与未运行「启动」态，同时兼容明暗模式与自定义主题皮肤。\n- 移除侧边栏「赞助」入口，保留「原作者官网/教程」入口并明确提示其指向原项目官网与使用教程。\n- 同步调整 `scripts/announce.js`、`scripts/privacy-scan.js` 二进制源码托管白名单及 `.github/workflows/installer.yml` 历史 Release 查询仓库；将原仓库 `4.9.3` 及更早更新记录归档至 `docs/CHANGELOG-upstream.md`。\n\n### 修复\n\n- 修复顶栏「启动」按钮、`MarketAction` 主按钮及部分 `LauncherChip` 因继承不透明全局 `hoverColor` 导致鼠标悬浮时被灰黑色/灰白色实心方块完全覆盖的问题。\n\n---\n\n> 原仓库（`Banan1cee/whale_girl`）`4.9.3` 及更早版本的历史更新记录已归档至 [CHANGELOG-upstream.md](CHANGELOG-upstream.md)。\n\n### 安装说明\n\n精简升级包（文件名含 `-slim`）仅供启动器内检查更新时使用；手动下载、首次安装、迁移或修复请使用完整安装包。"
 }
