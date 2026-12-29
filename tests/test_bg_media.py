@@ -441,7 +441,7 @@ class BackgroundMedia(unittest.TestCase):
                 (media.bg.WM_KILLFOCUS, 0, 0),
             ],
         )
-        wait_mouse.assert_called_once_with(sender)
+        wait_mouse.assert_called_once_with(sender, allow_transient=True)
         sender.click_screen.assert_called_once_with(10, 20)
 
     def test_wait_mouse_released_waits_until_buttons_up(self):
@@ -456,6 +456,16 @@ class BackgroundMedia(unittest.TestCase):
 
         self.assertEqual(sleeps, [0.03])
         check_win.assert_called_once_with(sender)
+
+        seq_transient = iter([0x8000, 0, 0, 0])
+        sleeps_transient = []
+        with patch.object(media.bg, 'user32', Node(GetAsyncKeyState=lambda _vk: next(seq_transient))), \
+                patch.object(media, 'check_window') as check_win, \
+                patch.object(media.time, 'sleep', side_effect=sleeps_transient.append):
+            media._wait_mouse_released(sender, timeout=0.5, allow_transient=True)
+
+        self.assertEqual(sleeps_transient, [0.03])
+        check_win.assert_called_once_with(sender, allow_transient=True)
 
     def test_navigate_distinguishes_draft_and_target_mismatch(self):
         sender = Mock(hwnd=42)
