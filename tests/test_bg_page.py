@@ -104,6 +104,125 @@ class ChatTabTest(unittest.TestCase):
                 foreground['hwnd'] = 99
         schedule.assert_called_once_with(42)
 
+    def test_restore_minimized_handles_empty_desktop_and_shell_focus_transitions(self):
+        # 1. before=0，退出时 fg=0，零接管 -> SW_MINIMIZE
+        with patch.object(bg_sender, 'user32') as api, \
+                patch.object(bg_sender, '_last_input_tick', return_value=10):
+            api.IsIconic.side_effect = [True, False]
+            api.IsWindowVisible.return_value = True
+            api.GetForegroundWindow.side_effect = [0, 0, 0]
+            with bg_sender._restore_minimized(42) as watch:
+                watch.started_input = 10
+            api.ShowWindow.assert_called_once_with(42, 6)
+            api.ShowWindowAsync.assert_not_called()
+
+        # 2. before=12，退出时焦点切到另一个桌面壳窗口 13 -> SW_MINIMIZE
+        with patch.object(bg_sender, 'user32') as api, \
+                patch.object(bg_sender, '_last_input_tick', return_value=10):
+            api.IsIconic.side_effect = [True, False]
+            api.IsWindowVisible.return_value = True
+            api.GetForegroundWindow.side_effect = [12, 13, 13]
+            with bg_sender._restore_minimized(42) as watch:
+                watch.started_input = 10
+            api.ShowWindow.assert_called_once_with(42, 6)
+            api.ShowWindowAsync.assert_not_called()
+
+        # 3. before=0，退出时微信被动在前台且 changed=False（未满 debounce），零输入 -> ShowWindowAsync(42, 6)
+        with patch.object(bg_sender, 'user32') as api, \
+                patch.object(bg_sender, '_last_input_tick', return_value=10):
+            api.IsIconic.side_effect = [True, False]
+            api.IsWindowVisible.return_value = True
+            api.GetForegroundWindow.side_effect = [0, 42, 42]
+            with bg_sender._restore_minimized(42) as watch:
+                watch.started_input = 10
+                watch.user_input = False
+                watch.changed = False
+            api.ShowWindowAsync.assert_called_once_with(42, 6)
+            api.ShowWindow.assert_not_called()
+
+        # 4. 同一场景若用户已接管 -> 不收走微信窗口
+        with patch.object(bg_sender, 'user32') as api, \
+                patch.object(bg_sender, '_last_input_tick', return_value=11), \
+                patch.object(bg_sender, '_schedule_deferred_chat_restore'):
+            api.IsIconic.side_effect = [True, False]
+            api.IsWindowVisible.return_value = True
+            api.GetForegroundWindow.side_effect = [0, 42, 42]
+            with bg_sender._restore_minimized(42) as watch:
+                watch.started_input = 10
+                watch.user_input = True
+            api.ShowWindow.assert_not_called()
+            api.ShowWindowAsync.assert_not_called()
+
+    def test_foreground_watch_ignores_pointer_only_move_but_catches_click_and_key(self):
+        watch = bg_sender._ForegroundWatch(42)
+        watch.started_input = 10
+        watch.last_input = 10
+        watch._last_cursor = (100, 100)
+        watch.ignore_pointer_only = True
+
+        # 仅移动鼠标且没有任何按键按下：user_input 保持 True（不破旧语义），但 active_* 仍为 False
+        with patch.object(bg_sender, '_foreground_hwnd', return_value=42), \
+                patch.object(bg_sender, '_last_input_tick', return_value=11), \
+                patch.object(bg_sender, '_cursor_pos', return_value=(120, 130)), \
+                patch.object(bg_sender, '_any_input_key_down', return_value=False):
+            self.assertTrue(watch.active_user_takeover is False)
+            self.assertTrue(watch.user_input)
+            self.assertFalse(watch.active_input)
+
+        # 光标不动但输入时间戳推进（例如按键或滚轮）：立刻锁存 active_input / active_user_takeover
+        with patch.object(bg_sender, '_foreground_hwnd', return_value=42), \
+                patch.object(bg_sender, '_last_input_tick', return_value=12), \
+                patch.object(bg_sender, '_cursor_pos', return_value=(120, 130)), \
+                patch.object(bg_sender, '_any_input_key_down', return_value=False):
+            self.assertTrue(watch.active_user_takeover)
+            self.assertTrue(watch.active_input)
+
+        # 鼠标按键正按住（即便时间戳未变）：也会锁存接管
+        click_watch = bg_sender._ForegroundWatch(42)
+        click_watch.started_input = 10
+        click_watch.last_input = 10
+        click_watch._last_cursor = (100, 100)
+        click_watch.ignore_pointer_only = True
+        with patch.object(bg_sender, '_foreground_hwnd', return_value=42), \
+                patch.object(bg_sender, '_last_input_tick', return_value=10), \
+                patch.object(bg_sender, '_cursor_pos', return_value=(100, 100)), \
+                patch.object(bg_sender, '_any_input_key_down', return_value=True):
+            self.assertTrue(click_watch.active_user_takeover)
+            self.assertTrue(click_watch.active_input)
+
+        # _restore_minimized：ignore_pointer_only=True 且仅晃鼠标时仍恢复最小化
+        with patch.object(bg_sender, 'user32') as api, \
+                patch.object(bg_sender, '_last_input_tick', return_value=11), \
+                patch.object(bg_sender, '_cursor_pos', return_value=(130, 140)), \
+                patch.object(bg_sender, '_any_input_key_down', return_value=False):
+            api.IsIconic.side_effect = [True, False]
+            api.IsWindowVisible.return_value = True
+            api.GetForegroundWindow.side_effect = [0, 42, 42]
+            with bg_sender._restore_minimized(42) as w:
+                w.ignore_pointer_only = True
+                w.started_input = 10
+                w.last_input = 10
+                w._last_cursor = (100, 100)
+            api.ShowWindowAsync.assert_called_once_with(42, 6)
+            api.ShowWindow.assert_not_called()
+
+        # 一旦发生真实按键/点击则不再收走微信窗口
+        with patch.object(bg_sender, 'user32') as api, \
+                patch.object(bg_sender, '_last_input_tick', return_value=11), \
+                patch.object(bg_sender, '_cursor_pos', return_value=(100, 100)), \
+                patch.object(bg_sender, '_any_input_key_down', return_value=True), \
+                patch.object(bg_sender, '_schedule_deferred_chat_restore'):
+            api.IsIconic.side_effect = [True, False]
+            api.IsWindowVisible.return_value = True
+            api.GetForegroundWindow.side_effect = [0, 42, 42]
+            with bg_sender._restore_minimized(42) as w:
+                w.ignore_pointer_only = True
+                w.started_input = 10
+                w.last_input = 10
+                w._last_cursor = (100, 100)
+            api.ShowWindow.assert_not_called()
+            api.ShowWindowAsync.assert_not_called()
+
     def test_idle_restore_returns_to_chat_in_background_after_user_leaves(self):
         clicks = []
         chat = _tab('微信')
