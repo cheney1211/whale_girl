@@ -1113,12 +1113,15 @@ def _type_text(sender, edit, text, *, mode, char_gap=0.04,
         hwnd = int(getattr(sender, "hwnd", 0) or 0)
     except Exception:
         hwnd = 0
-    if _has_foreground(hwnd) and _uia_write(edit, expected):
+    if not _has_foreground(hwnd):
+        log("后台通道：当前微信在后台，使用 WM_CHAR 发送")
+    elif _uia_write(edit, expected):
         if hwnd not in _UIA_WRITE_LOGGED:
             _UIA_WRITE_LOGGED.add(hwnd)
             log("后台通道：打字通道 = UIA SetValue")
         return True, skipped
-    log("后台通道：UIA SetValue 不可用，回退 WM_CHAR")
+    else:
+        log("后台通道：UIA SetValue 不可用，回退 WM_CHAR")
     options = dict(char_gap=char_gap, strip_unencodable=strip_unencodable, mode=mode)
     if should_stop is not None:
         options['should_stop'] = should_stop
@@ -1393,6 +1396,32 @@ def _foreground_hwnd():
         return 0
 
 
+def _watch_takeover(watch):
+    """按 watch 配置读取接管状态；兼容只提供 user_takeover 的测试替身。"""
+    if getattr(watch, "ignore_pointer_only", False) and hasattr(watch, "active_user_takeover"):
+        return bool(watch.active_user_takeover)
+    return bool(getattr(watch, "user_takeover", False))
+
+
+def _window_dismissed(hwnd):
+    """先前的非微信前台窗口是否已关闭、隐藏或最小化（导致微信被动露到前台）。"""
+    if not hwnd:
+        return False
+    try:
+        is_window = getattr(user32, "IsWindow", None)
+        if is_window is not None and not is_window(hwnd):
+            return True
+        is_visible = getattr(user32, "IsWindowVisible", None)
+        if is_visible is not None and not is_visible(hwnd):
+            return True
+        is_iconic = getattr(user32, "IsIconic", None)
+        if is_iconic is not None and is_iconic(hwnd):
+            return True
+    except Exception:
+        return False
+    return False
+
+
 class _ForegroundWatch:
     """Distinguish bridge activation from a user's foreground takeover."""
 
@@ -1410,6 +1439,8 @@ class _ForegroundWatch:
         self.active_takeover = False
         self.ignore_pointer_only = False
         self._last_cursor = None
+        self._last_fg = 0
+        self._was_foreground = None
         self.lock = threading.Lock()
         self._changed_debounce = max(0.0, float(changed_debounce))
         self._fg_since = None
@@ -1418,7 +1449,10 @@ class _ForegroundWatch:
         self.started_input = _last_input_tick()
         self.last_input = self.started_input
         self._last_cursor = _cursor_pos()
-        if _foreground_hwnd() == self.hwnd:
+        fg = _foreground_hwnd()
+        self._last_fg = fg
+        self._was_foreground = fg == self.hwnd
+        if self._was_foreground:
             self.changed = True
             self._fg_since = time.monotonic()
         self.thread = threading.Thread(target=self._sample, daemon=True)
@@ -1430,10 +1464,23 @@ class _ForegroundWatch:
 
     def _observe(self):
         with self.lock:
-            foreground = _foreground_hwnd() == self.hwnd
+            fg_hwnd = _foreground_hwnd()
+            foreground = fg_hwnd == self.hwnd
+            prev_fg = self._last_fg
+            was_foreground = self._was_foreground
             tick = _last_input_tick()
             cursor = _cursor_pos()
             previous = self.last_input if self.last_input is not None else self.started_input
+            # 最小化/关闭其他前台窗口导致微信被动顶到前台时，触发该次切窗的输入属于旧窗口；
+            # 仅忽略这次切窗瞬间（且此刻无按键按下）的误判，微信到前台后的新点击/按键仍立即接管。
+            passive_reveal = (
+                self.ignore_pointer_only
+                and was_foreground is False
+                and foreground
+                and bool(prev_fg)
+                and prev_fg != self.hwnd
+                and _window_dismissed(prev_fg)
+            )
             if tick is not None and previous is not None and tick != previous:
                 self.user_input = True
                 if foreground:
@@ -1446,17 +1493,20 @@ class _ForegroundWatch:
                     and cursor != self._last_cursor
                     and key_down is False
                 )
-                if not pointer_only:
+                if not pointer_only and not (passive_reveal and key_down is False):
                     self.active_input = True
                     if foreground:
                         self.active_takeover = True
             if (self.ignore_pointer_only and foreground and not self.active_takeover
+                    and not passive_reveal
                     and _any_input_key_down(mouse_only=True) is True):
                 self.active_input = True
                 self.active_takeover = True
             if cursor is not None:
                 self._last_cursor = cursor
             self.last_input = tick
+            self._last_fg = fg_hwnd
+            self._was_foreground = foreground
             if foreground:
                 now = time.monotonic()
                 if self._fg_since is None:
@@ -1496,13 +1546,13 @@ def _recover_chat_page_after_activation(sender, info, watch, log=None):
     can remain foreground while the page is repaired. Input during the failed
     operation makes the page state ambiguous; in that case leave WeChat alone.
     """
-    if (not watch.changed or watch.user_takeover or watch.started_input is None
+    if (not watch.changed or _watch_takeover(watch) or watch.started_input is None
             or not user32.IsWindow(sender.hwnd)
             or not getattr(user32, "IsWindowVisible", lambda _hwnd: True)(sender.hwnd)
             or user32.IsIconic(sender.hwnd)):
         return info
     return _ensure_chat_page(sender, info, log=log,
-                             can_click=lambda: not watch.user_takeover)
+                             can_click=lambda: not _watch_takeover(watch))
 
 
 _DEFERRED_CHAT_RESTORE_LOCK = threading.Lock()
@@ -1609,7 +1659,7 @@ def _restore_minimized(hwnd, recover_chat_page=False):
             if minimized:
                 if watch.changed or (watch.started_input is not None and not has_user_input):
                     user32.ShowWindowAsync(hwnd, 6)
-            elif watch.changed and before and user32.IsWindow(before):
+            elif watch.changed and before and not _window_dismissed(before):
                 try:
                     user32.SetForegroundWindow(before)
                 except Exception:
@@ -1975,9 +2025,10 @@ def _send_once(text, chat=None, hwnd=0, log=None, char_gap=0.04,
                 if not unhide or not restore_tray(hwnd):
                     return False, "tree_not_ready"
                 watch.minimize_on_exit = False
+            watch.ignore_pointer_only = True
             watch.start()
             info = _ensure_tree(hwnd, log=log, unhide=unhide, want_edit=bool(chat), wake=False)
-            if watch.user_takeover:
+            if _watch_takeover(watch):
                 return False, "foreground_changed"
             if user32.IsIconic(hwnd):
                 return False, "minimized"
@@ -1987,7 +2038,7 @@ def _send_once(text, chat=None, hwnd=0, log=None, char_gap=0.04,
             # 先切会话，再看输入框：微信可能停在朋友圈 / 通讯录，
             # 这时 edit 不存在，但会话列表行还在，点一下就能回到聊天页。
             if chat and not open_chat(sender, chat, log=log):
-                if watch.user_takeover:
+                if _watch_takeover(watch):
                     return False, "foreground_changed"
                 reason = "chat_mismatch" if operation.result.status == 'identity_mismatch' else "chat_not_found"
                 return False, reason
@@ -2026,7 +2077,7 @@ def _send_once(text, chat=None, hwnd=0, log=None, char_gap=0.04,
                 return False, "input_unreadable"
             chat = chat or info.get("chat")  # CLI 没有指定目标时也绑定当前会话
 
-            if watch.user_takeover:
+            if _watch_takeover(watch):
                 return False, "foreground_changed"
             configured = str(char_mode or "auto").lower()
             previous = _CONFIGURED_MODES.get(int(hwnd))
@@ -2037,7 +2088,7 @@ def _send_once(text, chat=None, hwnd=0, log=None, char_gap=0.04,
             mode = _DETECTED_MODES.get(int(hwnd), configured)
             if mode in (None, "", "auto"):
                 mode = detect_char_mode(hwnd, log=log, chat=chat,
-                                        should_stop=lambda: watch.user_takeover)
+                                        should_stop=lambda: _watch_takeover(watch))
                 if _DETECT_DIRTY:
                     # 探测完输入框没清干净：宁可这条不发，也不能把「鲸」拼进正文
                     _DETECT_DIRTY.clear()
@@ -2047,7 +2098,7 @@ def _send_once(text, chat=None, hwnd=0, log=None, char_gap=0.04,
                 if not _has_foreground(hwnd):
                     return False, "gbk_unsupported"
                 confirmed, clean = _calibrate_char_mode(
-                    sender, chat, ("utf16",), log, should_stop=lambda: watch.user_takeover)
+                    sender, chat, ("utf16",), log, should_stop=lambda: _watch_takeover(watch))
                 if not clean:
                     return False, "input_dirty"
                 if not confirmed:
@@ -2069,7 +2120,7 @@ def _send_once(text, chat=None, hwnd=0, log=None, char_gap=0.04,
                 expected = _composer_text(_expected_text(text, mode, strip_unencodable))
                 if not expected:
                     return False, "content_mismatch" if attempt else "gbk_unsupported"
-                if watch.user_takeover:
+                if _watch_takeover(watch):
                     return False, "input_dirty" if attempt else "foreground_changed"
                 input_before = _input_snapshot()
                 if mode == "utf16" and _has_non_bmp(expected) and not _has_foreground(hwnd):
@@ -2090,7 +2141,7 @@ def _send_once(text, chat=None, hwnd=0, log=None, char_gap=0.04,
                 ok, skipped = _type_text(sender, current.get("edit"), text,
                                          mode=mode, char_gap=char_gap,
                                          strip_unencodable=strip_unencodable, log=log,
-                                         should_stop=lambda: watch.user_takeover)
+                                         should_stop=lambda: _watch_takeover(watch))
                 if not ok:
                     sender.end_input()
                     return False, "input_dirty"
@@ -2117,7 +2168,7 @@ def _send_once(text, chat=None, hwnd=0, log=None, char_gap=0.04,
                     return False, "content_mismatch"
                 alternate = "gbk" if mode == "utf16" else "utf16"
                 confirmed, clean = _calibrate_char_mode(
-                    sender, chat, (mode, alternate), log, should_stop=lambda: watch.user_takeover)
+                    sender, chat, (mode, alternate), log, should_stop=lambda: _watch_takeover(watch))
                 if not clean:
                     return False, "input_dirty"
                 if not confirmed:
@@ -2155,13 +2206,13 @@ def _send_once(text, chat=None, hwnd=0, log=None, char_gap=0.04,
                 sender.end_input()
                 log("后台通道：发送按钮移出可用窗口范围，保留草稿")
                 return False, "input_dirty"
-            if watch.user_takeover:
+            if _watch_takeover(watch):
                 sender.end_input()
                 return False, "input_dirty"
             stage = 'background_invoke' if invoke is not None else 'background_click'
             if not operation.begin_effect(stage):
                 raise SendPreparationStopped('background submission stopped')
-            if watch.user_takeover:
+            if _watch_takeover(watch):
                 sender.end_input()
                 return False, "input_dirty"
             version_label = ".".join(map(str, version)) if version else "unknown"

@@ -549,6 +549,100 @@ class LiveEncodingTests(unittest.TestCase):
         self.assertEqual(self.state['sent'], ['鲸鲸😀'])
         self.assertEqual(self.state['modes'], ['utf16'])
 
+    def test_send_continues_when_previous_foreground_minimized_reveals_wechat(self):
+        self.state.update(actual='utf16', foreground=9876, uia_ok=True)
+        prev_dismissed = [False]
+        cursor = [(100, 100)]
+        created = []
+        original_watch_cls = bg._ForegroundWatch
+        original_type = bg.WeChatSender.type_text
+
+        def make_watch(*args, **kwargs):
+            watch = original_watch_cls(*args, **kwargs)
+            created.append(watch)
+            return watch
+
+        def type_and_reveal_wechat(sender_self, *args, **kwargs):
+            result = original_type(sender_self, *args, **kwargs)
+            # 模拟写字瞬间用户把原前台窗口最小化，微信被动顶到前台并伴随鼠标抬起与晃动
+            prev_dismissed[0] = True
+            self.state['foreground'] = 4242
+            self.state['input_tick'] += 1
+            cursor[0] = (120, 130)
+            if created:
+                created[0]._observe()
+            return result
+
+        api = SimpleNamespace(
+            IsIconic=lambda h: prev_dismissed[0] if h == 9876 else False,
+            IsWindow=lambda _h: True,
+            IsWindowVisible=lambda _h: True,
+            GetForegroundWindow=lambda: self.state['foreground'],
+            ShowWindow=Mock(),
+            ShowWindowAsync=Mock(),
+            SetForegroundWindow=Mock(),
+        )
+        with patch.object(bg, 'user32', api), \
+                patch.object(bg, '_ForegroundWatch', side_effect=make_watch), \
+                patch.object(bg, '_cursor_pos', side_effect=lambda: cursor[0]), \
+                patch.object(bg, '_any_input_key_down', return_value=False), \
+                patch.object(bg.WeChatSender, 'type_text', type_and_reveal_wechat):
+            self.assertEqual(self.send(char_mode='utf16'), (True, 'sent'))
+        self.assertEqual(self.state['sent'], ['鲸鲸测试'])
+        self.assertTrue(created and created[0].ignore_pointer_only)
+        api.SetForegroundWindow.assert_not_called()
+
+    def test_send_stops_when_user_types_after_passive_reveal(self):
+        self.state.update(actual='utf16', foreground=9876, uia_ok=True)
+        prev_dismissed = [False]
+        cursor = [(100, 100)]
+        created = []
+        original_watch_cls = bg._ForegroundWatch
+        original_type = bg.WeChatSender.type_text
+        original_read = bg.read_ui
+        typed_in_wechat = [False]
+
+        def make_watch(*args, **kwargs):
+            watch = original_watch_cls(*args, **kwargs)
+            created.append(watch)
+            return watch
+
+        def type_and_reveal_wechat(sender_self, *args, **kwargs):
+            result = original_type(sender_self, *args, **kwargs)
+            prev_dismissed[0] = True
+            self.state['foreground'] = 4242
+            self.state['input_tick'] += 1
+            if created:
+                created[0]._observe()
+            return result
+
+        def read_with_followup_input(hwnd):
+            info = original_read(hwnd)
+            if prev_dismissed[0] and not typed_in_wechat[0]:
+                typed_in_wechat[0] = True
+                # 微信已经在前台后用户按下了键盘/点击（光标未动但输入时间戳再次推进）
+                self.state['input_tick'] += 1
+            return info
+
+        api = SimpleNamespace(
+            IsIconic=lambda h: prev_dismissed[0] if h == 9876 else False,
+            IsWindow=lambda _h: True,
+            IsWindowVisible=lambda _h: True,
+            GetForegroundWindow=lambda: self.state['foreground'],
+            ShowWindow=Mock(),
+            ShowWindowAsync=Mock(),
+            SetForegroundWindow=Mock(),
+        )
+        with patch.object(bg, 'user32', api), \
+                patch.object(bg, '_ForegroundWatch', side_effect=make_watch), \
+                patch.object(bg, '_cursor_pos', side_effect=lambda: cursor[0]), \
+                patch.object(bg, '_any_input_key_down', return_value=False), \
+                patch.object(bg.WeChatSender, 'type_text', type_and_reveal_wechat), \
+                patch.object(bg, 'read_ui', side_effect=read_with_followup_input):
+            self.assertEqual(self.send(char_mode='utf16'), (False, 'input_dirty'))
+        self.assertEqual(self.state['sent'], [])
+        self.assertEqual(self.state['clicks'], 0)
+
 
 class PausedChatTests(unittest.TestCase):
     """连续发送失败只停一会儿，不再永久跳过会话。"""
@@ -777,6 +871,37 @@ class InputChannelTests(unittest.TestCase):
         set_call = [c for c in calls if c[0] == bg.SPI_SETSCREENREADER][0]
         self.assertEqual(set_call[2], bg.SPIF_UPDATEINIFILE | bg.SPIF_SENDCHANGE)
         self.assertEqual(set_call[1], 1)
+
+
+    def test_type_text_logs_background_wm_char_separately_from_setvalue_failure(self):
+        sender = SimpleNamespace(hwnd=4242, type_text=Mock(return_value=(True, [])))
+        edit = object()
+        bg._UIA_WRITE_LOGGED.discard(4242)
+        self.addCleanup(bg._UIA_WRITE_LOGGED.discard, 4242)
+
+        # 1. 微信在后台：不尝试 SetValue，也不报“不可用”
+        logs = []
+        with patch.object(bg, '_has_foreground', return_value=False), \
+                patch.object(bg, '_uia_write') as uia_write:
+            self.assertEqual(bg._type_text(sender, edit, '测试', mode='utf16', log=logs.append), (True, []))
+        uia_write.assert_not_called()
+        self.assertTrue(any('当前微信在后台，使用 WM_CHAR 发送' in line for line in logs))
+        self.assertFalse(any('UIA SetValue 不可用' in line for line in logs))
+
+        # 2. 微信在前台且 SetValue 成功
+        logs = []
+        with patch.object(bg, '_has_foreground', return_value=True), \
+                patch.object(bg, '_uia_write', return_value=True):
+            self.assertEqual(bg._type_text(sender, edit, '测试', mode='utf16', log=logs.append), (True, []))
+        self.assertTrue(any('打字通道 = UIA SetValue' in line for line in logs))
+
+        # 3. 微信在前台但 SetValue 真失败：保留回退警告并走 WM_CHAR
+        logs = []
+        with patch.object(bg, '_has_foreground', return_value=True), \
+                patch.object(bg, '_uia_write', return_value=False):
+            self.assertEqual(bg._type_text(sender, edit, '测试', mode='utf16', log=logs.append), (True, []))
+        self.assertTrue(any('UIA SetValue 不可用，回退 WM_CHAR' in line for line in logs))
+        self.assertEqual(sender.type_text.call_count, 2)
 
 
 if __name__ == '__main__':

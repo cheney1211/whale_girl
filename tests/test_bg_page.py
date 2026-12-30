@@ -504,5 +504,69 @@ class ForegroundRecoveryTest(unittest.TestCase):
                         patch.object(bg_sender.time, 'sleep'):
                     self.assertEqual(bg_sender._search_chat(sender, info, 'Target', op, timeout=2.0), expected)
 
+    def test_passive_reveal_after_dismissing_previous_foreground_does_not_trigger_takeover(self):
+        watch = bg_sender._ForegroundWatch(42)
+        watch.ignore_pointer_only = True
+        watch.started_input = 10
+        watch.last_input = 10
+        watch._last_cursor = (100, 100)
+        watch._last_fg = 99
+        watch._was_foreground = False
+
+        # 前一个非微信窗口被最小化导致微信被动露到前台：切窗瞬间的鼠标抬起时间戳变化不视作接管
+        with patch.object(bg_sender, '_foreground_hwnd', return_value=42), \
+                patch.object(bg_sender, '_last_input_tick', return_value=11), \
+                patch.object(bg_sender, '_cursor_pos', return_value=(100, 100)), \
+                patch.object(bg_sender, '_any_input_key_down', return_value=False), \
+                patch.object(bg_sender.user32, 'IsWindow', return_value=True), \
+                patch.object(bg_sender.user32, 'IsWindowVisible', return_value=True), \
+                patch.object(bg_sender.user32, 'IsIconic', side_effect=lambda h: h == 99):
+            self.assertFalse(watch.active_user_takeover)
+
+        # 微信已到前台后纯鼠标移动仍不算接管
+        with patch.object(bg_sender, '_foreground_hwnd', return_value=42), \
+                patch.object(bg_sender, '_last_input_tick', return_value=12), \
+                patch.object(bg_sender, '_cursor_pos', return_value=(130, 140)), \
+                patch.object(bg_sender, '_any_input_key_down', return_value=False):
+            self.assertFalse(watch.active_user_takeover)
+
+        # 微信已在前台后出现真实按键/点击输入，立即锁存接管
+        with patch.object(bg_sender, '_foreground_hwnd', return_value=42), \
+                patch.object(bg_sender, '_last_input_tick', return_value=13), \
+                patch.object(bg_sender, '_cursor_pos', return_value=(130, 140)), \
+                patch.object(bg_sender, '_any_input_key_down', return_value=False):
+            self.assertTrue(watch.active_user_takeover)
+
+    def test_clicking_wechat_while_previous_foreground_still_visible_triggers_takeover(self):
+        watch = bg_sender._ForegroundWatch(42)
+        watch.ignore_pointer_only = True
+        watch.started_input = 10
+        watch.last_input = 10
+        watch._last_cursor = (100, 100)
+        watch._last_fg = 99
+        watch._was_foreground = False
+
+        # 前一个非微信窗口仍正常可见未最小化，用户切到微信并输入应立即锁存接管
+        with patch.object(bg_sender, '_foreground_hwnd', return_value=42), \
+                patch.object(bg_sender, '_last_input_tick', return_value=11), \
+                patch.object(bg_sender, '_cursor_pos', return_value=(100, 100)), \
+                patch.object(bg_sender, '_any_input_key_down', return_value=False), \
+                patch.object(bg_sender.user32, 'IsWindow', return_value=True), \
+                patch.object(bg_sender.user32, 'IsWindowVisible', return_value=True), \
+                patch.object(bg_sender.user32, 'IsIconic', return_value=False):
+            self.assertTrue(watch.active_user_takeover)
+
+    def test_restore_minimized_skips_reactivating_dismissed_previous_foreground(self):
+        with patch.object(bg_sender, 'user32') as api, \
+                patch.object(bg_sender, '_last_input_tick', return_value=10):
+            api.IsIconic.side_effect = lambda h: h == 12
+            api.IsWindowVisible.return_value = True
+            api.IsWindow.return_value = True
+            api.GetForegroundWindow.side_effect = [12, 42, 42]
+            with bg_sender._restore_minimized(42) as watch:
+                watch.started_input = 10
+                watch.changed = True
+            api.SetForegroundWindow.assert_not_called()
+
 if __name__ == '__main__':
     unittest.main()
