@@ -94,6 +94,15 @@ def test_gbk_still_available():
     assert skipped == []
 
 
+def test_non_bmp_helpers():
+    assert bg_sender._has_non_bmp('测试 🥺')
+    assert bg_sender._has_non_bmp('🐋')
+    assert not bg_sender._has_non_bmp('测试 ✨')
+    assert bg_sender._strip_non_bmp('测试 🥺') == ('测试', ['🥺'])
+    assert bg_sender._strip_non_bmp('好的 🐋 明天见') == ('好的 明天见', ['🐋'])
+    assert bg_sender._strip_non_bmp('🐋🥺') == ('', ['🐋', '🥺'])
+
+
 # ---- 2026-11-03：版本号不可信，auto 模式要实测 WM_CHAR 语义 ----
 def test_detect_uses_sniff_for_old_version_and_caches():
     """4.1 版本号只给「候选 GBK」，真值要靠实测：测得 utf16 就用 utf16，并缓存。"""

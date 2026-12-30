@@ -113,7 +113,8 @@ class SenderMixin:
             return False
         safe_before_input = {'empty', 'no_window', 'minimized', 'tree_not_ready', 'chat_not_found',
                              'no_input_field', 'no_send_button', 'send_point_unavailable',
-                             'gbk_unsupported', 'uipi_denied', 'input_unreadable', 'foreground_required'}
+                             'gbk_unsupported', 'utf16_emoji_unsupported', 'uipi_denied',
+                             'input_unreadable', 'foreground_required'}
         if why not in safe_before_input:
             operation.effect_started = True
             operation.record('uncertain', str(why))

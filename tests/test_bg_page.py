@@ -450,5 +450,59 @@ class ForegroundRecoveryTest(unittest.TestCase):
             self.assertTrue(bg_sender._search_chat(sender, info, 'Target', op, timeout=2.0))
         self.assertEqual(clicks, [('main', 60, 25), ('popup', 100, 65)])
 
+    def test_search_chat_treats_newline_as_blank_and_rejects_draft_or_none(self):
+        import types
+        search_box = SimpleNamespace(
+            ClassName='mmui::XValidatorTextEdit',
+            Name='搜索',
+            IsOffscreen=False,
+            HasKeyboardFocus=False,
+            BoundingRectangle=SimpleNamespace(left=10, top=10, right=110, bottom=40),
+            GetValuePattern=lambda: box_val,
+        )
+        box_val = SimpleNamespace(Value='')
+        popup_root = SimpleNamespace(ClassName='mmui::SearchContentPopover')
+        hit = SimpleNamespace(
+            ClassName='mmui::SearchContentCellView',
+            Name='Target',
+            IsOffscreen=False,
+            BoundingRectangle=SimpleNamespace(left=20, top=50, right=180, bottom=80),
+        )
+        gui = types.ModuleType('win32gui')
+        gui.IsWindowVisible = lambda _h: True
+        gui.GetClassName = lambda _h: 'Qt51514QWindowToolSaveBits'
+        process = types.ModuleType('win32process')
+        process.GetWindowThreadProcessId = lambda _h: (1, 99)
+        op = SimpleNamespace(can_continue=lambda: True)
+
+        for value, expected in (('\n', True), ('草稿', False), (None, False)):
+            with self.subTest(value=value):
+                popup_open = [False]
+                box_val.Value = ''
+                search_box.HasKeyboardFocus = False
+                gui.EnumWindows = lambda cb, _extra: cb(777, None) if popup_open[0] else None
+
+                def fake_post(msg, wp, _lp):
+                    if msg == bg_sender.WM_CHAR:
+                        box_val.Value += chr(wp)
+
+                def fake_click(_x, _y):
+                    search_box.HasKeyboardFocus = True
+                    popup_open[0] = True
+
+                sender = SimpleNamespace(hwnd=42, _post=fake_post, end_input=lambda: None, click_screen=fake_click)
+                info = {'nodes': [search_box], 'value': value, 'ctrl': SimpleNamespace(ProcessId=99)}
+                with patch.dict(sys.modules, {'win32gui': gui, 'win32process': process}), \
+                        patch.object(bg_sender.user32, 'GetForegroundWindow', return_value=11), \
+                        patch.object(bg_sender.user32, 'IsIconic', return_value=False), \
+                        patch.object(bg_sender.user32, 'IsWindowVisible', return_value=True), \
+                        patch.object(bg_sender, '_running_wechat_version', return_value=(4, 2, 0)), \
+                        patch.object(bg_sender, '_uia', return_value=SimpleNamespace(ControlFromHandle=lambda _h: popup_root)), \
+                        patch.object(bg_sender, '_descendants', return_value=[hit]), \
+                        patch.object(bg_sender, '_wait_mouse_idle'), \
+                        patch.object(bg_sender, 'WeChatSender', return_value=SimpleNamespace(click_screen=lambda *_a: None)), \
+                        patch.object(bg_sender.time, 'sleep'):
+                    self.assertEqual(bg_sender._search_chat(sender, info, 'Target', op, timeout=2.0), expected)
+
 if __name__ == '__main__':
     unittest.main()

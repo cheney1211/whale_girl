@@ -526,7 +526,8 @@ def navigate(sender, aliases):
         check_window(sender, allow_transient=True)
         if len(info['nodes']) < bg.MIN_NODES:
             raise ValueError('控件树未就绪')
-    if info['edit'] and not bg._is_blank(info['value']):
+    # 只在已经停在目标会话时才提前拦草稿；其他会话的草稿不应阻断切到目标会话。
+    if info['edit'] and exact_chat(info) in aliases and not bg._is_blank(info['value']):
         raise ValueError('已有草稿')
     if not bg.open_chat(sender, aliases):
         raise ValueError('会话切换失败')
@@ -537,10 +538,10 @@ def navigate(sender, aliases):
     chat = exact_chat(info)
     if info['edit'] is None or not chat:
         raise ValueError('输入框或会话名不可读')
-    if not bg._is_blank(info['value']):
-        raise ValueError('已有草稿')
     if chat not in aliases:
         raise ValueError('目标会话校验失败')
+    if not bg._is_blank(info['value']):
+        raise ValueError('已有草稿')
     return info
 
 
