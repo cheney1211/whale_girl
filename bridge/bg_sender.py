@@ -1080,6 +1080,23 @@ def _uia_write(edit, text):
     return True
 
 
+def _has_non_bmp(text):
+    return any(ord(ch) > 0xFFFF for ch in str(text or ""))
+
+
+def _strip_non_bmp(text):
+    """剥离非 BMP 字符（UTF-16 代理对），避免后台 WM_CHAR 被微信吞掉导致回读不符。"""
+    kept = []
+    skipped = []
+    for ch in str(text or ""):
+        if ord(ch) > 0xFFFF:
+            skipped.append(ch)
+        else:
+            kept.append(ch)
+    cleaned = re.sub(r"[ \t]{2,}", " ", "".join(kept)).strip()
+    return cleaned, skipped
+
+
 def _type_text(sender, edit, text, *, mode, char_gap=0.04,
                strip_unencodable=True, log=None, should_stop=None):
     """后台仅投递窗口消息，避免控件写入意外激活微信。"""
@@ -1642,7 +1659,7 @@ def _wait_mouse_idle(hwnd, timeout=0.5, poll=0.005):
 def _search_chat(sender, info, query, operation, timeout):
     # 最小化时点浮层会把微信带到前台；只在已恢复的后台主窗口操作。
     hwnd = sender.hwnd
-    if (not info.get("nodes") or info.get("value") != "" or not query or not query.isprintable()
+    if (not info.get("nodes") or not _is_blank(info.get("value")) or not query or not query.isprintable()
             or user32.IsIconic(hwnd) or not user32.IsWindowVisible(hwnd)
             or (_running_wechat_version(hwnd) or ()) < (4, 2)):
         return False
@@ -1897,7 +1914,7 @@ def _send_once(text, chat=None, hwnd=0, log=None, char_gap=0.04,
     | tree_not_ready / no_input_field | ❌ | 控件树没物化 / 当前不在聊天页 |
     | chat_not_found | ❌ | 会话不在列表里（退回前台通道搜索） |
     | no_send_button / input_not_empty | ❌ | 找不到按钮 / 输入框里还有草稿 |
-    | gbk_unsupported | ❌ | 全部字符都编不了 |
+    | gbk_unsupported / utf16_emoji_unsupported | ❌ | 字符无法编码或后台 WM_CHAR 不支持非 BMP emoji（未输入） |
     | uipi_denied | ❌ | 微信提权了，桥接没提权 |
     | residue_left | ❌ | 点了发送但输入框没清空 |
     | content_mismatch | ❌ | 正文校验失败，本次输入已清理，禁止换通道重发 |
@@ -2040,6 +2057,7 @@ def _send_once(text, chat=None, hwnd=0, log=None, char_gap=0.04,
                 _MODE_LOGGED.add(mode)
                 log("后台通道：打字编码 = %s（后台使用 WM_CHAR）" % mode)
             # 校验失败本身无法区分丢字、格式差异和乱码。只有短探测读回正确，才重写正文。
+            skipped_total = []
             for attempt in range(2):
                 if not operation.can_continue():
                     raise SendPreparationStopped('background input stopped')
@@ -2054,6 +2072,19 @@ def _send_once(text, chat=None, hwnd=0, log=None, char_gap=0.04,
                 if watch.user_takeover:
                     return False, "input_dirty" if attempt else "foreground_changed"
                 input_before = _input_snapshot()
+                if mode == "utf16" and _has_non_bmp(expected) and not _has_foreground(hwnd):
+                    # 微信 4.2.x 后台 WM_CHAR 会吞掉 UTF-16 代理对（非 BMP emoji），
+                    # 写前直接剥离以保持零抢前台、不碰剪贴板，且避免回读少字导致 input_dirty。
+                    if not strip_unencodable:
+                        return False, "utf16_emoji_unsupported"
+                    cleaned_text, dropped_emoji = _strip_non_bmp(text)
+                    cleaned_expected = _composer_text(cleaned_text)
+                    if not cleaned_expected:
+                        return False, "utf16_emoji_unsupported"
+                    log("后台通道：跳过 %d 个非 BMP 字符（WM_CHAR 不支持代理对），仅发送剩余正文" % len(dropped_emoji))
+                    skipped_total.extend(dropped_emoji)
+                    text = cleaned_text
+                    expected = cleaned_expected
                 draft_dirty = True
                 operation.record('input_started', 'background_input')
                 ok, skipped = _type_text(sender, current.get("edit"), text,
@@ -2099,8 +2130,9 @@ def _send_once(text, chat=None, hwnd=0, log=None, char_gap=0.04,
             if not _target_composer(info, chat) or _composer_text(info.get("value")) != expected:
                 sender.end_input()
                 return False, "input_dirty"
-            if skipped:
-                log("后台通道：GBK 编不了 %d 个字符，已跳过" % len(skipped))
+            all_skipped = list(skipped_total) + list(skipped)
+            if all_skipped:
+                log("后台通道：已跳过 %d 个无法后台输入的字符" % len(all_skipped))
             xy = info["send_xy"]
             if xy is None:
                 sender.end_input()
@@ -2146,7 +2178,7 @@ def _send_once(text, chat=None, hwnd=0, log=None, char_gap=0.04,
             if watch.changed:
                 log("后台通道：提交期间检测到微信前台变化")
 
-            partial = "sent_partial" if skipped else "sent"
+            partial = "sent_partial" if all_skipped else "sent"
             if not verify:
                 return True, "sent_unverified"
 

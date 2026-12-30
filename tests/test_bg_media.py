@@ -512,6 +512,31 @@ class BackgroundMedia(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, '目标会话校验失败'):
                     media.navigate(sender, ['Peer'])
 
+    def test_navigate_switches_away_from_another_chat_with_draft(self):
+        sender = Mock(hwnd=42)
+        ready_base = {'nodes': [Node() for _ in range(media.bg.MIN_NODES)]}
+        other_draft = {**ready_base, 'edit': Node(Name='Other长按鼠标 语音输入'), 'value': '别的会话草稿'}
+        peer_empty = {**ready_base, 'edit': Node(Name='Peer长按鼠标 语音输入'), 'value': '\n'}
+        peer_draft = {**ready_base, 'edit': Node(Name='Peer长按鼠标 语音输入'), 'value': '目标草稿'}
+        with patch.object(media, 'check_window'):
+            # 其他会话有草稿时仍应切到目标会话；切完目标为空即可继续
+            with patch.object(media.bg, 'open_chat', return_value=True) as open_chat, \
+                    patch.object(media.bg, 'read_ui', side_effect=[other_draft, peer_empty]):
+                out = media.navigate(sender, ['Peer'])
+            open_chat.assert_called_once_with(sender, ['Peer'])
+            self.assertEqual(media.exact_chat(out), 'Peer')
+            # 当前已经在目标会话且有草稿时仍立即拦截，不额外切换会话
+            with patch.object(media.bg, 'open_chat') as open_chat, \
+                    patch.object(media.bg, 'read_ui', return_value=peer_draft):
+                with self.assertRaisesRegex(ValueError, '已有草稿'):
+                    media.navigate(sender, ['Peer'])
+            open_chat.assert_not_called()
+            # 切完目标会话若仍是错误会话（哪怕带草稿），优先报目标会话校验失败
+            with patch.object(media.bg, 'open_chat', return_value=True), \
+                    patch.object(media.bg, 'read_ui', side_effect=[other_draft, other_draft]):
+                with self.assertRaisesRegex(ValueError, '目标会话校验失败'):
+                    media.navigate(sender, ['Peer'])
+
     def test_choose_image_wait_dialog_window_change_raises_pre_submit_and_closes_dialog(self):
         sender = Mock(hwnd=42)
         state = {'dialog_open': False, 'posted': []}

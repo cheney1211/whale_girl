@@ -348,12 +348,44 @@ class LiveEncodingTests(unittest.TestCase):
         self.state.update(actual='utf16', foreground=9876, uia_ok=True, stale_reads=3)
         with patch.object(bg, '_uia_write', wraps=bg._uia_write) as uia:
             result = bg.send('你好🐋', chat='测试群', hwnd=4242, char_mode='utf16')
-        self.assertEqual(result, (True, 'sent'))
+        self.assertEqual(result, (True, 'sent_partial'))
         uia.assert_not_called()
         self.assertEqual(self.state['modes'], ['utf16'])
-        self.assertEqual(self.state['sent'], ['你好🐋'])
+        self.assertEqual(self.state['sent'], ['你好'])
         self.assertEqual(self.state['clicks'], 1)
         self.assertEqual(self.state['clears'], 0)
+
+    def test_background_utf16_strips_non_bmp_emoji_and_keeps_bmp_emoji(self):
+        self.state.update(actual='utf16', foreground=9876, text='', sent=[], modes=[], clicks=0)
+        self.assertEqual(
+            bg.send('测试 🥺', chat='测试群', hwnd=4242, char_mode='utf16', strip_unencodable=True),
+            (True, 'sent_partial'),
+        )
+        self.assertEqual(self.state['sent'], ['测试'])
+        self.assertEqual(self.state['modes'], ['utf16'])
+        self.assertEqual(self.state['clicks'], 1)
+
+        self.state.update(actual='utf16', foreground=9876, text='', sent=[], modes=[], clicks=0)
+        self.assertEqual(
+            bg.send('测试 ✨', chat='测试群', hwnd=4242, char_mode='utf16', strip_unencodable=True),
+            (True, 'sent'),
+        )
+        self.assertEqual(self.state['sent'], ['测试 ✨'])
+        self.assertEqual(self.state['modes'], ['utf16'])
+        self.assertEqual(self.state['clicks'], 1)
+
+    def test_background_utf16_pure_emoji_or_strip_disabled_returns_unsupported_before_input(self):
+        for payload, strip_flag in (('🐋', True), ('测试 🥺', False)):
+            with self.subTest(payload=payload, strip=strip_flag):
+                self.state.update(actual='utf16', foreground=9876, text='', sent=[], modes=[], clicks=0)
+                self.assertEqual(
+                    bg.send(payload, chat='测试群', hwnd=4242, char_mode='utf16', strip_unencodable=strip_flag),
+                    (False, 'utf16_emoji_unsupported'),
+                )
+                self.assertEqual(self.state['modes'], [])
+                self.assertEqual(self.state['sent'], [])
+                self.assertEqual(self.state['text'], '')
+                self.assertEqual(self.state['clicks'], 0)
 
     def test_partial_background_write_cannot_be_replaced_by_uia(self):
         self.state.update(actual='utf16', foreground=9876, uia_ok=True)
@@ -580,6 +612,28 @@ class DirtyDraftPipelineTests(unittest.TestCase):
                 self.assertNotIn('草稿或正文校验失败', messages)
                 events = '\n'.join(str(call.args[0]) for call in env['log'].call_args_list)
                 self.assertIn('stage=background result=failed reason=' + reason, events)
+
+    def test_utf16_emoji_unsupported_is_safe_before_input(self):
+        from bridge_ast import init, load_chat_name_helpers, load_function
+        from send_attempt import logical_operation
+        env = dict(time=time, BACKGROUND_SEND=True, BG_SEND={'enabled': True, 'fallback': True},
+            BG_STATS=dict(disabled=False, cooldownUntil=0, tried=0, ok=0, treeFails=0),
+            _bg_hwnd=lambda: 4242, log=Mock(), log_warn=Mock(), log_error=Mock(),
+            log_throttled=Mock(),
+            DraftDirtyError=type('DraftDirtyError', (RuntimeError,), {}),
+            ChatIdentityError=type('ChatIdentityError', (RuntimeError,), {}),
+            aliases_for=lambda _u, d: [d], db=SimpleNamespace(account='acc', wxid='wxid_me'),
+            sessions=None)
+        module = SimpleNamespace(configure=Mock(), send=Mock(return_value=(False, 'utf16_emoji_unsupported')))
+        with patch.dict(sys.modules, {'bg_sender': module}):
+            init(env)
+            load_chat_name_helpers(env)
+            load_function('bg_send', env)
+            with logical_operation(1) as op:
+                self.assertFalse(env['bg_send']('🐋', '测试群'))
+                self.assertEqual(op.result.status, 'not_sent')
+                self.assertEqual(op.result.reason, 'utf16_emoji_unsupported')
+                self.assertFalse(op.effect_started)
 
 
 class InputChannelTests(unittest.TestCase):
