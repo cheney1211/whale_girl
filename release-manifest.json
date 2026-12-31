@@ -1,34 +1,34 @@
 {
-  "latest": "4.10.0",
-  "released_at": "2026-12-29T20:28:57Z",
+  "latest": "4.10.1",
+  "released_at": "2026-12-31T07:18:25Z",
   "force_after_hours": 12,
   "force": false,
   "force_from": null,
   "force_versions": [],
   "kill_below": null,
-  "message": "鲸鲸 4.10.0 已发布：下载安装包覆盖安装即可，data 与 config.json 不受影响。",
-  "manifest_version": 31,
+  "message": "鲸鲸 4.10.1 已发布：下载安装包覆盖安装即可，data 与 config.json 不受影响。",
+  "manifest_version": 32,
   "channel": "stable",
   "update_warning": "",
   "update_warning_version": "",
   "platform": "windows",
   "runtime_id": "cf1d2d1631417b5a05e2958b2af810ed6acbff55d27955f23ed398666f3fa218",
-  "tag": "windows-v4.10.0",
+  "tag": "windows-v4.10.1",
   "packages": {
     "full": {
-      "name": "whale-girl-4.10.0-setup.exe",
-      "bytes": 85904493,
-      "sha256": "d770a131bcb70b09ecf55f37eff678936653e25c92e71f79adda63c93e6b223b"
+      "name": "whale-girl-4.10.1-setup.exe",
+      "bytes": 85906298,
+      "sha256": "0f1e07b7baed71212884c9d933517bf3e0f8880e26413912829b1462a4edf247"
     },
     "slim": {
-      "name": "whale-girl-4.10.0-slim.exe",
-      "bytes": 37093687,
-      "sha256": "0d3e036d833a51c75577b145a83f96542e2a8bc92fced7928f011c69539f125a"
+      "name": "whale-girl-4.10.1-slim.exe",
+      "bytes": 37094973,
+      "sha256": "08255714a49e28e77a5a2fe2d7a532f4e40d70b4a3aa0f13e88758e771d4883a"
     }
   },
   "epoch": 1,
-  "brand_latest": "4.10.0",
-  "target": "4.10.0",
-  "release_notes": "- 更新与公告切至当前维护仓库\n- 移除赞助入口并注明原作者官网\n- 重构按钮悬浮与按压交互效果\n- 修复启动按钮悬浮遮挡底色问题",
-  "release_details": "### 新增\n\n- 将启动器检查更新与公告拉取源切换至当前维护仓库（`cheney1211/whale_girl`），与原仓库及原官网更新源解耦，避免误拉上游覆盖安装包；插件市场仍保持兼容社区插件仓库（`Muzi0336/WG-plugins`）。\n- 更新公告内容：保留微信 4.x 桥接与权限兼容性排查提醒，并新增独立修改版声明，明确提示当前软件为个人修改并独立维护的版本，并非原仓库官方发行版。\n\n### 改进\n\n- 重构 Flutter 启动器按钮与悬浮交互：将全局 `ThemeData.hoverColor` 调整为半透明柔和叠层，为顶栏「启动 / 停止」及操作按钮、通用 `LauncherButton`、`LauncherChip`、折叠侧栏快捷按钮和插件市场卡片按钮增加平滑的悬浮/焦点/按压过渡动画、细腻边框高亮与克制光晕反馈，并区分运行中「停止」态与未运行「启动」态，同时兼容明暗模式与自定义主题皮肤。\n- 移除侧边栏「赞助」入口，保留「原作者官网/教程」入口并明确提示其指向原项目官网与使用教程。\n- 同步调整 `scripts/announce.js`、`scripts/privacy-scan.js` 二进制源码托管白名单及 `.github/workflows/installer.yml` 历史 Release 查询仓库；将原仓库 `4.9.3` 及更早更新记录归档至 `docs/CHANGELOG-upstream.md`。\n\n### 修复\n\n- 修复顶栏「启动」按钮、`MarketAction` 主按钮及部分 `LauncherChip` 因继承不透明全局 `hoverColor` 导致鼠标悬浮时被灰黑色/灰白色实心方块完全覆盖的问题。\n\n---\n\n> 原仓库（`Banan1cee/whale_girl`）`4.9.3` 及更早版本的历史更新记录已归档至 [CHANGELOG-upstream.md](CHANGELOG-upstream.md)。\n\n### 安装说明\n\n精简升级包（文件名含 `-slim`）仅供启动器内检查更新时使用；手动下载、首次安装、迁移或修复请使用完整安装包。"
+  "brand_latest": "4.10.1",
+  "target": "4.10.1",
+  "release_notes": "- 修复后台发带表情消息卡输入框\n- 修复他窗草稿拦截语音和表情包\n- 修复切窗露出微信误判接管卡框",
+  "release_details": "### 修复\n\n- 修复微信 4.2.x 后台文字发送含非 BMP emoji（UTF-16 代理对）时 `WM_CHAR` 吞字符导致回读不符、触发 `input_dirty` 将正文留在输入框卡死后续回复的问题：后台 `utf16` 模式发送 `WM_CHAR` 前自动剥离非 BMP emoji 并同步校对预期正文（零抢前台、不动剪贴板），整条为纯非 BMP emoji 或关闭 `stripUnencodable` 时在写入输入框前安全返回 `utf16_emoji_unsupported`；同步修复后台搜索将空框换行符误判为草稿的问题。\n- 修复后台语音/表情包发送在切换会话前就检查当前窗口输入框草稿的问题：仅在已停在目标会话时提前拦截草稿，否则先切到目标会话再依次核验会话身份与目标输入框是否为空，避免其他会话的残留草稿跨会话误拦发送。\n- 修复后台文字发送期间最小化/关闭其他前台窗口导致微信被动露到前台或纯鼠标晃动被误判为用户接管、写完正文后未点击发送而触发 `input_dirty` 卡输入框的问题，并避免发完后重新拉起已最小化的原窗口；同步将后台走 `WM_CHAR` 与前台 `UIA SetValue` 真正不可用的回退日志拆开记录。\n\n### 安装说明\n\n精简升级包（文件名含 `-slim`）仅供启动器内检查更新时使用；手动下载、首次安装、迁移或修复请使用完整安装包。"
 }
