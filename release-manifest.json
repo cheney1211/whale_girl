@@ -1,34 +1,34 @@
 {
-  "latest": "4.10.1",
-  "released_at": "2026-12-31T07:18:25Z",
+  "latest": "4.10.2",
+  "released_at": "2026-12-31T15:26:11Z",
   "force_after_hours": 12,
   "force": false,
   "force_from": null,
   "force_versions": [],
   "kill_below": null,
-  "message": "鲸鲸 4.10.1 已发布：下载安装包覆盖安装即可，data 与 config.json 不受影响。",
-  "manifest_version": 32,
+  "message": "鲸鲸 4.10.2 已发布：下载安装包覆盖安装即可，data 与 config.json 不受影响。",
+  "manifest_version": 33,
   "channel": "stable",
   "update_warning": "",
   "update_warning_version": "",
   "platform": "windows",
   "runtime_id": "cf1d2d1631417b5a05e2958b2af810ed6acbff55d27955f23ed398666f3fa218",
-  "tag": "windows-v4.10.1",
+  "tag": "windows-v4.10.2",
   "packages": {
     "full": {
-      "name": "whale-girl-4.10.1-setup.exe",
-      "bytes": 85906298,
-      "sha256": "0f1e07b7baed71212884c9d933517bf3e0f8880e26413912829b1462a4edf247"
+      "name": "whale-girl-4.10.2-setup.exe",
+      "bytes": 85911658,
+      "sha256": "6680be79899cfffe8e6b4d161b887ec1584188f037dee6329f35369e14bbcd45"
     },
     "slim": {
-      "name": "whale-girl-4.10.1-slim.exe",
-      "bytes": 37094973,
-      "sha256": "08255714a49e28e77a5a2fe2d7a532f4e40d70b4a3aa0f13e88758e771d4883a"
+      "name": "whale-girl-4.10.2-slim.exe",
+      "bytes": 37094390,
+      "sha256": "5ba36c50b686be1f507cc35745781e8137609312d65789022e12cc68a2cf130d"
     }
   },
   "epoch": 1,
-  "brand_latest": "4.10.1",
-  "target": "4.10.1",
-  "release_notes": "- 修复后台发带表情消息卡输入框\n- 修复他窗草稿拦截语音和表情包\n- 修复切窗露出微信误判接管卡框",
-  "release_details": "### 修复\n\n- 修复微信 4.2.x 后台文字发送含非 BMP emoji（UTF-16 代理对）时 `WM_CHAR` 吞字符导致回读不符、触发 `input_dirty` 将正文留在输入框卡死后续回复的问题：后台 `utf16` 模式发送 `WM_CHAR` 前自动剥离非 BMP emoji 并同步校对预期正文（零抢前台、不动剪贴板），整条为纯非 BMP emoji 或关闭 `stripUnencodable` 时在写入输入框前安全返回 `utf16_emoji_unsupported`；同步修复后台搜索将空框换行符误判为草稿的问题。\n- 修复后台语音/表情包发送在切换会话前就检查当前窗口输入框草稿的问题：仅在已停在目标会话时提前拦截草稿，否则先切到目标会话再依次核验会话身份与目标输入框是否为空，避免其他会话的残留草稿跨会话误拦发送。\n- 修复后台文字发送期间最小化/关闭其他前台窗口导致微信被动露到前台或纯鼠标晃动被误判为用户接管、写完正文后未点击发送而触发 `input_dirty` 卡输入框的问题，并避免发完后重新拉起已最小化的原窗口；同步将后台走 `WM_CHAR` 与前台 `UIA SetValue` 真正不可用的回退日志拆开记录。\n\n### 安装说明\n\n精简升级包（文件名含 `-slim`）仅供启动器内检查更新时使用；手动下载、首次安装、迁移或修复请使用完整安装包。"
+  "brand_latest": "4.10.2",
+  "target": "4.10.2",
+  "release_notes": "- 修复后台发完字偶发卡输入框\n- 补齐发送暂停时的具体原因提示",
+  "release_details": "### 修复\n\n- 修复微信 4.2.x 后台通道写完正文后、回读校验或提交前复核瞬间控件树塌缩/重建导致 `edit` 或会话名暂不可读时，直接误判为 `chat_mismatch` 并将已写正文留在输入框卡死后续回复的问题：现在区分「明确切到其他会话」与「控件树塌缩/瞬态重建」，在窗口未最小化且未被用户接管时先重试并静默补物化一次（`unhide=False, wake=False`），恢复且正文吻合后继续提交，无法恢复时按 `input_dirty` 安全暂停并记录节点数。\n- 补齐后台通道打字后各处静默 `input_dirty` 返回路径的脱敏诊断日志（区分打字中断、窗口最小化、用户接管、提交前读不到输入框与正文变化），便于排查发送暂停的具体原因。\n\n### 安装说明\n\n精简升级包（文件名含 `-slim`）仅供启动器内检查更新时使用；手动下载、首次安装、迁移或修复请使用完整安装包。"
 }
