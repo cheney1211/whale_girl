@@ -935,7 +935,8 @@ def _target_composer(info, chat):
     return info.get("edit") is not None and (not chat or _chat_is_target(info.get("chat"), chat)[0])
 
 
-def _read_typed_composer(hwnd, chat, expected, attempts=8, gap=0.15):
+def _read_typed_composer(hwnd, chat, expected, attempts=8, gap=0.15,
+                         rematerialize=None, should_stop=None):
     """UIA may lag behind posted WM_CHAR. A mismatch must settle before any rewrite.
 
     以前只读 4 次（约 0.4 秒）：微信偶尔还没把 WM_CHAR 落进控件模型，回读到
@@ -946,12 +947,38 @@ def _read_typed_composer(hwnd, chat, expected, attempts=8, gap=0.15):
     previous = None
     observed = None
     info = None
+    rematerialized = False
     for attempt in range(attempts):
         if attempt:
             time.sleep(gap)
+        if should_stop and should_stop():
+            return info or {}, observed, False
         info = read_ui(hwnd)
         if not _target_composer(info, chat):
-            return info, None, False
+            current_chat = str(info.get("chat") or "").strip()
+            # 读到明确的其它会话名：确实切错会话，立刻停止，绝不重试或重物化。
+            if info.get("edit") is not None and current_chat:
+                return info, None, False
+            # 微信 4.2 后台在 SPI_SETSCREENREADER=0 时，写字后可能瞬间塌缩或重建控件树；
+            # 仅在调用方显式传入 rematerialize 时尝试最多一次静默重物化并等待恢复。
+            if rematerialize is None:
+                return info, None, False
+            if not rematerialized:
+                if should_stop and should_stop():
+                    return info, None, False
+                recovered = rematerialize(info)
+                if isinstance(recovered, dict):
+                    rematerialized = True
+                    info = recovered
+                    if not _target_composer(info, chat):
+                        current_chat = str(info.get("chat") or "").strip()
+                        if info.get("edit") is not None and current_chat:
+                            return info, None, False
+                        continue
+                else:
+                    continue
+            else:
+                continue
         value = info.get("value")
         observed = _composer_text(value)
         if observed == expected:
@@ -2107,6 +2134,16 @@ def _send_once(text, chat=None, hwnd=0, log=None, char_gap=0.04,
             if mode not in _MODE_LOGGED:
                 _MODE_LOGGED.add(mode)
                 log("后台通道：打字编码 = %s（后台使用 WM_CHAR）" % mode)
+            def _recover_typed_tree(current_info, *, stage_label):
+                # 仅在窗口未最小化、未被用户接管且操作未中止时，对塌缩的控件树做静默补物化。
+                if user32.IsIconic(hwnd) or _watch_takeover(watch) or not operation.can_continue():
+                    return None
+                node_count = len((current_info or {}).get("nodes") or [])
+                if node_count < MIN_NODES:
+                    log("后台通道：%s控件树塌缩（%d 个节点），尝试重新物化" % (stage_label, node_count))
+                    return _ensure_tree(hwnd, log=log, unhide=False, want_edit=True, wake=False)
+                return None
+
             # 校验失败本身无法区分丢字、格式差异和乱码。只有短探测读回正确，才重写正文。
             skipped_total = []
             for attempt in range(2):
@@ -2144,12 +2181,36 @@ def _send_once(text, chat=None, hwnd=0, log=None, char_gap=0.04,
                                          should_stop=lambda: _watch_takeover(watch))
                 if not ok:
                     sender.end_input()
+                    log("后台通道：打字被中断（原因=%s），草稿可能残留在输入框"
+                        % ("用户接管" if _watch_takeover(watch) else "写入未完成"))
                     return False, "input_dirty"
                 time.sleep(TIMING["sendEnabled"])
-                info, observed, stable = _read_typed_composer(hwnd, chat, expected)
-                if chat and not _chat_is_target(info.get("chat"), chat)[0]:
+                info, observed, stable = _read_typed_composer(
+                    hwnd, chat, expected,
+                    rematerialize=lambda cur: _recover_typed_tree(cur, stage_label="打字后回读时"),
+                    should_stop=lambda: user32.IsIconic(hwnd) or _watch_takeover(watch),
+                )
+                if user32.IsIconic(hwnd):
                     sender.end_input()
+                    log("后台通道：打字后窗口已最小化，保留草稿")
+                    return False, "input_dirty"
+                if _watch_takeover(watch):
+                    sender.end_input()
+                    log("后台通道：打字后检测到用户接管，保留草稿")
+                    return False, "input_dirty"
+                current_chat = str((info or {}).get("chat") or "").strip()
+                if chat and (info or {}).get("edit") is not None and current_chat and not _chat_is_target(current_chat, chat)[0]:
+                    sender.end_input()
+                    log("后台通道：打字后会话变化（目标=%r，当前=%r，节点数=%d），停止发送"
+                        % (safe_name(chat), safe_name(current_chat), len((info or {}).get("nodes") or [])))
                     return False, "chat_mismatch"
+                if (info or {}).get("edit") is None or (chat and not current_chat):
+                    sender.end_input()
+                    log("后台通道：打字后回读不到目标输入框（节点数=%d，edit=%s，当前=%r），保留草稿"
+                        % (len((info or {}).get("nodes") or []),
+                           "有" if (info or {}).get("edit") is not None else "无",
+                           safe_name((info or {}).get("chat"))))
+                    return False, "input_dirty"
                 if observed == expected:
                     break
                 sender.end_input()
@@ -2178,8 +2239,43 @@ def _send_once(text, chat=None, hwnd=0, log=None, char_gap=0.04,
                 mode = confirmed
 
             info = read_ui(hwnd)
-            if not _target_composer(info, chat) or _composer_text(info.get("value")) != expected:
+            if (not _target_composer(info, chat)
+                    and not user32.IsIconic(hwnd)
+                    and not _watch_takeover(watch)):
+                final_chat = str((info or {}).get("chat") or "").strip()
+                if (info or {}).get("edit") is None or not final_chat:
+                    recovered = _recover_typed_tree(info, stage_label="提交前复核时")
+                    if isinstance(recovered, dict):
+                        info = recovered
+                    else:
+                        time.sleep(TIMING["verifyPoll"])
+                        if not user32.IsIconic(hwnd) and not _watch_takeover(watch):
+                            info = read_ui(hwnd)
+            if user32.IsIconic(hwnd):
                 sender.end_input()
+                log("后台通道：提交前窗口已最小化，保留草稿")
+                return False, "input_dirty"
+            if _watch_takeover(watch):
+                sender.end_input()
+                log("后台通道：提交前检测到用户接管，保留草稿")
+                return False, "input_dirty"
+            final_chat = str((info or {}).get("chat") or "").strip()
+            if not _target_composer(info, chat):
+                sender.end_input()
+                if chat and (info or {}).get("edit") is not None and final_chat and not _chat_is_target(final_chat, chat)[0]:
+                    log("后台通道：提交前会话变化（目标=%r，当前=%r，节点数=%d），停止发送"
+                        % (safe_name(chat), safe_name(final_chat), len((info or {}).get("nodes") or [])))
+                    return False, "chat_mismatch"
+                log("后台通道：提交前读不到目标输入框（节点数=%d，edit=%s，当前=%r），保留草稿"
+                    % (len((info or {}).get("nodes") or []),
+                       "有" if (info or {}).get("edit") is not None else "无",
+                       safe_name((info or {}).get("chat"))))
+                return False, "input_dirty"
+            final_text = _composer_text(info.get("value"))
+            if final_text != expected:
+                sender.end_input()
+                log("后台通道：提交前输入框正文变化（预期长度=%d，回读长度=%s），保留草稿"
+                    % (len(expected), len(final_text) if final_text is not None else "未知"))
                 return False, "input_dirty"
             all_skipped = list(skipped_total) + list(skipped)
             if all_skipped:
@@ -2208,12 +2304,14 @@ def _send_once(text, chat=None, hwnd=0, log=None, char_gap=0.04,
                 return False, "input_dirty"
             if _watch_takeover(watch):
                 sender.end_input()
+                log("后台通道：提交前检测到用户接管，保留草稿")
                 return False, "input_dirty"
             stage = 'background_invoke' if invoke is not None else 'background_click'
             if not operation.begin_effect(stage):
                 raise SendPreparationStopped('background submission stopped')
             if _watch_takeover(watch):
                 sender.end_input()
+                log("后台通道：提交确认前检测到用户接管，保留草稿")
                 return False, "input_dirty"
             version_label = ".".join(map(str, version)) if version else "unknown"
             log("后台通道：尝试提交（%s，wechatVersion=%s）" % (stage, version_label))

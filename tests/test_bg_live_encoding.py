@@ -643,6 +643,214 @@ class LiveEncodingTests(unittest.TestCase):
         self.assertEqual(self.state['sent'], [])
         self.assertEqual(self.state['clicks'], 0)
 
+    def test_tree_collapse_after_typing_rematerializes_and_completes_send(self):
+        # 复现 4.2.1.57 后台 WM_CHAR 写完后控件树塌缩成空壳：
+        # 以前回读直接按 chat_mismatch 退出并丢下草稿，现在应静默重物化一次并完成发送。
+        self.state.update(actual='utf16', foreground=9876)
+        original_read = bg.read_ui
+        collapsed = [False]
+        post_type_ensures = []
+
+        def fake_read(hwnd):
+            if self.state['modes'] and not collapsed[0]:
+                collapsed[0] = True
+                return dict(nodes=[1], edit=None, value=None, send_xy=None,
+                            send_button=None, chat=None)
+            return original_read(hwnd)
+
+        def fake_ensure(hwnd, *args, **kwargs):
+            if self.state['modes']:
+                post_type_ensures.append((hwnd, kwargs))
+            return original_read(hwnd)
+
+        with patch.object(bg, 'read_ui', side_effect=fake_read), \
+                patch.object(bg, '_ensure_tree', side_effect=fake_ensure):
+            self.assertEqual(self.send(char_mode='utf16'), (True, 'sent'))
+        self.assertEqual(self.state['sent'], ['鲸鲸测试'])
+        self.assertEqual(self.state['text'], '')
+        self.assertEqual(self.state['clicks'], 1)
+        self.assertEqual(len(post_type_ensures), 1)
+        self.assertEqual(post_type_ensures[0][1].get('unhide'), False)
+        self.assertEqual(post_type_ensures[0][1].get('want_edit'), True)
+        self.assertEqual(post_type_ensures[0][1].get('wake'), False)
+
+    def test_tree_collapse_after_typing_unrecovered_returns_input_dirty_not_chat_mismatch(self):
+        self.state.update(actual='utf16', foreground=9876)
+        original_read = bg.read_ui
+        shell = dict(nodes=[1], edit=None, value=None, send_xy=None,
+                     send_button=None, chat=None)
+        post_type_ensures = []
+        logs = []
+
+        def fake_read(hwnd):
+            if self.state['modes']:
+                return dict(shell)
+            return original_read(hwnd)
+
+        def fake_ensure(hwnd, *args, **kwargs):
+            if self.state['modes']:
+                post_type_ensures.append(kwargs)
+                return dict(shell)
+            return original_read(hwnd)
+
+        with patch.object(bg, 'read_ui', side_effect=fake_read), \
+                patch.object(bg, '_ensure_tree', side_effect=fake_ensure):
+            self.assertEqual(self.send(char_mode='utf16', log=logs.append), (False, 'input_dirty'))
+        # 控件树无法恢复时最多尝试补物化一次，不能循环写 gate，也不能误报 chat_mismatch。
+        self.assertEqual(len(post_type_ensures), 1)
+        self.assertEqual(self.state['clicks'], 0)
+        self.assertEqual(self.state['text'], '鲸鲸测试')
+        self.assertTrue(any('节点数=1' in line for line in logs))
+
+    def test_real_chat_switch_after_typing_still_returns_chat_mismatch_without_rematerialize(self):
+        self.state.update(actual='utf16', foreground=9876)
+        original_read = bg.read_ui
+        post_type_ensures = []
+        logs = []
+
+        def fake_read(hwnd):
+            info = original_read(hwnd)
+            if self.state['modes']:
+                info['chat'] = '另一个群'
+            return info
+
+        def fake_ensure(hwnd, *args, **kwargs):
+            if self.state['modes']:
+                post_type_ensures.append(kwargs)
+            return original_read(hwnd)
+
+        with patch.object(bg, 'read_ui', side_effect=fake_read), \
+                patch.object(bg, '_ensure_tree', side_effect=fake_ensure):
+            self.assertEqual(self.send(char_mode='utf16', log=logs.append), (False, 'chat_mismatch'))
+        self.assertEqual(post_type_ensures, [])
+        self.assertEqual(self.state['clicks'], 0)
+        self.assertTrue(any('打字后会话变化' in line for line in logs))
+
+    def test_tree_collapse_on_final_read_before_submit_rematerializes_and_completes_send(self):
+        self.state.update(actual='utf16', foreground=9876)
+        original_read = bg.read_ui
+        post_reads = [0]
+        post_type_ensures = []
+
+        def fake_read(hwnd):
+            if self.state['modes']:
+                post_reads[0] += 1
+                # 第 1 次在 _read_typed_composer 正常通过；第 2 次在提交前复核时模拟控件树塌缩。
+                if post_reads[0] == 2:
+                    return dict(nodes=[1], edit=None, value=None, send_xy=None,
+                                send_button=None, chat=None)
+            return original_read(hwnd)
+
+        def fake_ensure(hwnd, *args, **kwargs):
+            if self.state['modes']:
+                post_type_ensures.append(kwargs)
+            return original_read(hwnd)
+
+        with patch.object(bg, 'read_ui', side_effect=fake_read), \
+                patch.object(bg, '_ensure_tree', side_effect=fake_ensure):
+            self.assertEqual(self.send(char_mode='utf16'), (True, 'sent'))
+        self.assertEqual(self.state['sent'], ['鲸鲸测试'])
+        self.assertEqual(self.state['clicks'], 1)
+        self.assertEqual(len(post_type_ensures), 1)
+        self.assertEqual(post_type_ensures[0].get('unhide'), False)
+        self.assertEqual(post_type_ensures[0].get('wake'), False)
+
+    def test_transient_missing_edit_with_live_tree_retries_without_gate_rematerialize(self):
+        self.state.update(actual='utf16', foreground=9876)
+        original_read = bg.read_ui
+        missing_reads = [2]
+        post_type_ensures = []
+
+        def fake_read(hwnd):
+            if self.state['modes'] and missing_reads[0] > 0:
+                missing_reads[0] -= 1
+                return dict(nodes=[1] * 80, edit=None, value=None, send_xy=None,
+                            send_button=None, chat=None)
+            return original_read(hwnd)
+
+        def fake_ensure(hwnd, *args, **kwargs):
+            if self.state['modes']:
+                post_type_ensures.append(kwargs)
+            return original_read(hwnd)
+
+        with patch.object(bg, 'read_ui', side_effect=fake_read), \
+                patch.object(bg, '_ensure_tree', side_effect=fake_ensure):
+            self.assertEqual(self.send(char_mode='utf16'), (True, 'sent'))
+        self.assertEqual(self.state['sent'], ['鲸鲸测试'])
+        self.assertEqual(self.state['clicks'], 1)
+        # 树节点仍充足（>= MIN_NODES）只是重建瞬态缺 edit，重读即可，不必写 gate 字节。
+        self.assertEqual(post_type_ensures, [])
+
+    def test_minimized_or_takeover_after_typing_never_rematerializes_and_logs_reason(self):
+        # 1. 打字后窗口被最小化且树空壳：绝不补物化，直接按 input_dirty 退出并记明原因
+        self.state.update(actual='utf16', foreground=9876)
+        original_read = bg.read_ui
+        post_type_ensures = []
+        logs = []
+
+        def fake_read(hwnd):
+            if self.state['modes']:
+                return dict(nodes=[1], edit=None, value=None, send_xy=None,
+                            send_button=None, chat=None)
+            return original_read(hwnd)
+
+        def fake_ensure(hwnd, *args, **kwargs):
+            if self.state['modes']:
+                post_type_ensures.append(kwargs)
+            return original_read(hwnd)
+
+        with patch.object(bg.user32, 'IsIconic', side_effect=lambda _: bool(self.state['modes'])), \
+                patch.object(bg, 'read_ui', side_effect=fake_read), \
+                patch.object(bg, '_ensure_tree', side_effect=fake_ensure):
+            self.assertEqual(self.send(char_mode='utf16', log=logs.append), (False, 'input_dirty'))
+        self.assertEqual(post_type_ensures, [])
+        self.assertEqual(self.state['clicks'], 0)
+        self.assertTrue(any('最小化' in line for line in logs))
+
+        # 2. 写完正文并在提交前触发用户接管：不点击发送，且在日志里记清接管原因
+        self.state.update(actual='utf16', foreground=4242, text='', sent=[], modes=[], clicks=0)
+        logs = []
+        takeover = [False]
+        post_reads = [0]
+
+        def read_then_takeover(hwnd):
+            info = original_read(hwnd)
+            if self.state['modes']:
+                post_reads[0] += 1
+                if post_reads[0] >= 2:
+                    takeover[0] = True
+            return info
+
+        class Watch:
+            changed = True
+            started_input = 123
+            ignore_pointer_only = True
+
+            def start(self):
+                pass
+
+            @property
+            def active_user_takeover(self):
+                return takeover[0]
+
+            @property
+            def user_takeover(self):
+                return takeover[0]
+
+        class Scope:
+            def __enter__(self):
+                return Watch()
+
+            def __exit__(self, *_args):
+                return False
+
+        with patch.object(bg, '_restore_minimized', lambda *_a, **_kw: Scope()), \
+                patch.object(bg, 'read_ui', side_effect=read_then_takeover):
+            self.assertEqual(self.send(char_mode='utf16', log=logs.append), (False, 'input_dirty'))
+        self.assertEqual(self.state['clicks'], 0)
+        self.assertEqual(self.state['sent'], [])
+        self.assertTrue(any('用户接管' in line for line in logs))
+
 
 class PausedChatTests(unittest.TestCase):
     """连续发送失败只停一会儿，不再永久跳过会话。"""
