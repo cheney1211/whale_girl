@@ -818,6 +818,13 @@ class SenderMixin:
             t_start = G.time.time()
             allow_mark_dead = True
             foreground_fallback = False
+
+            def _stopped_result():
+                if operation.result.reason == 'preparation_budget_exhausted':
+                    G.log_warn('发送准备步骤预算已耗尽（steps=%d/%d），跳过后续兜底：%s'
+                               % (operation.steps, operation.max_steps, display))
+                return operation.result.handled
+
             if G.BACKGROUND_SEND and G.BG_SEND.get('enabled', True):
                 G.SEND_STATE['start'] = G.time.time()
                 try:
@@ -852,7 +859,7 @@ class SenderMixin:
                 if foreground_fallback:
                     G.log('[delivery] stage=foreground result=prepare reason=%s' % operation.result.reason)
             if not operation.can_continue():
-                return operation.result.handled
+                return _stopped_result()
             with self.gui_lock:
                 if self.gui is None:
                     G.log('初始化微信窗口驱动…（会抢一下焦点，约 5~10 秒）')
@@ -886,7 +893,7 @@ class SenderMixin:
                     return True
                 G.log('UIA 准备未完成：', type(e).__name__)
             if not operation.can_continue():
-                return operation.result.handled
+                return _stopped_result()
             if operation.reserve('recovery'):
                 if self.recover_uia('发送失败'):
                     try:
@@ -908,7 +915,7 @@ class SenderMixin:
                             return True
                         G.log('重新激活后仍未准备好：', type(e).__name__)
             if not operation.can_continue():
-                return operation.result.handled
+                return _stopped_result()
             if not foreground_fallback and operation.reserve('foreground_preparation'):
                 try:
                     # The previous attempts are proved pre-input failures.
@@ -929,7 +936,7 @@ class SenderMixin:
                         return True
                     G.log('前台准备未完成，尚未输入：', type(e).__name__)
             if not operation.can_continue():
-                return operation.result.handled
+                return _stopped_result()
             if uia_available:
                 G.log('UIA 发不出去，跳过 OCR 兜底：', display)
             else:
@@ -946,7 +953,7 @@ class SenderMixin:
                     G.log_error('会话核对没通过，这条不发（%s）：%s' % (display, e))
                     return False
             if not operation.can_continue():
-                return operation.result.handled
+                return _stopped_result()
             if not uia_available:
                 G.SEND_STATE['start'] = G.time.time()
                 try:

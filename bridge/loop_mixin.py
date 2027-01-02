@@ -29,11 +29,20 @@ class LoopMixin:
                 atomic_write_json(state_file, st)
             except Exception as e:
                 G.log_warn('主动搭话状态保存失败：', repr(e))
+        # 确定未发出时不做长冷却（不覆写 lastTs），但需内存短退避防止每 60 秒重复调 /api/care。
+        fail_backoff_sec = 300.0
+        fail_backoff_until = 0.0
+
+        def mono_now():
+            return getattr(G.time, 'monotonic', G.time.time)()
+
         while True:
             G.time.sleep(60)
             if not G.CARE_ENABLED:
                 continue
             if self.foreground_is_fullscreen():
+                continue
+            if mono_now() < fail_backoff_until:
                 continue
             st = load_state()
             last_ts = float(st.get('lastTs') or 0)
@@ -83,19 +92,31 @@ class LoopMixin:
             if not text:
                 continue
             G.log('主动搭话 →', G.safe_name(name), G.safe_text(text))
+            care_attempt = None
             try:
                 from send_attempt import logical_operation, bind_runtime_identity
-                with logical_operation(len(text)) as care_attempt:
+                # defer_clock=True 让等 send_lock 的排队时间不吃 40s 发送预算，且不重入非重入锁。
+                with logical_operation(len(text), defer_clock=True) as care_attempt:
                     before_result = care_attempt.result
                     no_prior_effect = not care_attempt.effect_started
                     bound_account = bind_runtime_identity(care_attempt, self, u) and bool(care_attempt.account_identity)
                     ok = self.send_text(text, name, u)
+                    result_obj = getattr(care_attempt, 'result', None)
+                    uncertain = bool(getattr(care_attempt, 'effect_started', False)
+                                     or getattr(result_obj, 'status', '') == 'uncertain')
                     receipt_confirmed = (ok is True and no_prior_effect
-                        and care_attempt.result is not before_result and care_attempt.effect_started
+                        and result_obj is not before_result and care_attempt.effect_started
                         and care_attempt.target_username == u and bound_account
                         and bind_runtime_identity(care_attempt, self, u)
-                        and care_attempt.result.status == 'confirmed')
-                save_state({'lastTs': G.time.time(), 'day': today, 'count': sent + (0 if ok is False else 1)})
+                        and getattr(result_obj, 'status', '') == 'confirmed')
+                if ok is False and not uncertain:
+                    fail_backoff_until = mono_now() + fail_backoff_sec
+                    G.log_throttled('care-send-failed-backoff',
+                                    '主动搭话未发出（%s），保留上次发送时间，5 分钟后再试'
+                                    % (getattr(result_obj, 'reason', '') or 'not_sent'), ttl=300)
+                else:
+                    fail_backoff_until = 0.0
+                    save_state({'lastTs': G.time.time(), 'day': today, 'count': sent + (0 if ok is False else 1)})
                 if receipt_confirmed:
                     # 回传失败只重试记账，不重发微信正文；相同 id 由内核去重。
                     import uuid
@@ -118,7 +139,14 @@ class LoopMixin:
                         G.log_warn('主动搭话已发送，但写入上下文失败：type=%s detail=%s' % (type(e).__name__, repr(e)[:160]))
             except Exception as e:
                 G.log('主动搭话发送失败：', repr(e))
-                save_state({'lastTs': G.time.time(), 'day': today, 'count': sent})
+                result_obj = getattr(care_attempt, 'result', None)
+                uncertain = bool(getattr(care_attempt, 'effect_started', False)
+                                 or getattr(result_obj, 'status', '') == 'uncertain')
+                if uncertain:
+                    fail_backoff_until = 0.0
+                    save_state({'lastTs': G.time.time(), 'day': today, 'count': sent})
+                else:
+                    fail_backoff_until = mono_now() + fail_backoff_sec
 
     def battery_watch(self):
         while True:
