@@ -124,7 +124,12 @@ class RecoveryTests(unittest.TestCase):
             guia=SimpleNamespace(WeChatGUI=FakeGUI),
         )
         guia_mod = package.guia
-        with patch.dict(sys.modules, {'wechatauto': package, 'wechatauto.guia': guia_mod}), \
+        with patch.dict(sys.modules, {
+                    'wechatauto': package,
+                    'wechatauto.guia': guia_mod,
+                    'uia_boot': boot,
+                    'bridge.uia_boot': boot,
+                }), \
                 patch.object(uia_compat, '_APPLIED', False), \
                 patch.object(boot, 'tree_state', side_effect=['shell', 'ok']) as state:
             self.assertTrue(uia_compat.apply(verbose=False))
