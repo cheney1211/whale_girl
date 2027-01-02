@@ -162,3 +162,83 @@ test('episode 抽取：同一条证据写两遍不能凑够性格门槛', async 
   });
   assert.deepEqual(out.traits, []);
 });
+
+test('episode 抽取：超长紧凑合法 JSON 不应触发 looksDegenerate 误重试，非 JSON 跑飞仍重试', async () => {
+  const { Readable } = require('node:stream');
+  const { DeepSeekClient } = require('../src/llm/client');
+
+  const makeFakeClient = (replies) => {
+    const warnings = [];
+    const logger = {
+      warn: (msg) => warnings.push(String(msg)),
+      info: () => {},
+      debug: () => {},
+    };
+    const client = new DeepSeekClient({
+      logger,
+      config: {
+        provider: 'deepseek',
+        deepseek: {
+          apiKey: 'mock-model-key',
+          baseUrl: 'https://api.deepseek.com',
+          model: 'deepseek-flash',
+          timeoutMs: 5000,
+          thinking: false,
+        },
+        paths: {},
+        env: {},
+      },
+    });
+    let calls = 0;
+    client._post = async () => {
+      const idx = calls++;
+      const raw = JSON.stringify({
+        choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: replies[Math.min(idx, replies.length - 1)] } }],
+        usage: { prompt_tokens: 50, completion_tokens: 200 },
+      });
+      const res = Object.assign(Readable.from([Buffer.from(raw)]), { statusCode: 200 });
+      return { req: { destroy() {} }, res };
+    };
+    return { client, warnings, getCalls: () => calls };
+  };
+
+  // 构造 >500 字且不含任何中文标点/换行的单行紧凑合法 JSON，复现 03:48:07 告警现场。
+  const compactJson = JSON.stringify({
+    summary: 'a'.repeat(120),
+    facts: [
+      { uid: 'u1', subject: 'self', key: 'preference:drink', operation: 'set', text: 'likes coffee', kind: 'preference', confidence: 0.9, evidence: ['m1'] },
+      { uid: 'u1', subject: 'self', key: 'preference:food', operation: 'set', text: 'likes ramen', kind: 'preference', confidence: 0.85, evidence: ['m1'] },
+      { uid: 'u1', subject: 'self', key: 'hobby:music', operation: 'set', text: 'plays guitar', kind: 'preference', confidence: 0.8, evidence: ['m1'] },
+    ],
+    traits: [],
+    events: [],
+    threads: [],
+    relations: [],
+  });
+  assert.ok(compactJson.length > 500);
+  assert.equal(/[，。！？!?；;、…~～\n]/.test(compactJson), false);
+
+  const okCase = makeFakeClient([compactJson]);
+  const out = await extractEpisode({
+    messages: [{ id: 'm1', role: 'user', uid: 'u1', name: '小海', text: '我喜欢咖啡拉面和吉他' }],
+    speakers: [{ uid: 'u1', name: '小海' }],
+    llm: okCase.client,
+    logger: { warn: (msg) => okCase.warnings.push(String(msg)) },
+  });
+  assert.equal(okCase.getCalls(), 1, '合法紧凑 JSON 不应触发保守参数重试');
+  assert.equal(okCase.warnings.filter((w) => w.includes('疑似跑飞')).length, 0, '不应误报疑似跑飞');
+  assert.equal(out.facts.length, 3);
+
+  // 对照：非 JSON 且无标点的长文本仍应保留 looksDegenerate 重试保护。
+  const badText = '啊'.repeat(120);
+  const badCase = makeFakeClient([badText, compactJson]);
+  const out2 = await extractEpisode({
+    messages: [{ id: 'm1', role: 'user', uid: 'u1', name: '小海', text: '我喜欢咖啡拉面和吉他' }],
+    speakers: [{ uid: 'u1', name: '小海' }],
+    llm: badCase.client,
+    logger: { warn: (msg) => badCase.warnings.push(String(msg)) },
+  });
+  assert.equal(badCase.getCalls(), 2, '非 JSON 跑飞文本仍应重试一次');
+  assert.equal(badCase.warnings.filter((w) => w.includes('疑似跑飞')).length, 1);
+  assert.equal(out2.facts.length, 3);
+});

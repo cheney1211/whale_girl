@@ -65,6 +65,17 @@ class _StatusPlatform extends LauncherPlatform {
 }
 
 void main() {
+  test('careLastTsToMillis truncates like Python int(last_ts * 1000)', () {
+    expect(careLastTsToMillis(1000.0006), 1000000);
+    expect(careLastTsToMillis(1700000000.9999), 1700000000999);
+    expect(careLastTsToMillis(0), 0);
+    expect(careLastTsToMillis(null), 0);
+    expect(careLastTsToMillis('1000.5'), 0);
+    expect(careLastTsToMillis(double.nan), 0);
+    expect(careLastTsToMillis(double.infinity), 0);
+    expect(careLastTsToMillis(1e308), 0);
+  });
+
   test('refreshStatus preserves gateway stats, bridge window/guard and identity',
       () async {
     final api = LauncherApi(client: MockClient((request) async {

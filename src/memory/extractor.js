@@ -328,6 +328,9 @@ async function extractEpisode({ messages, llm, speakers = [], existingFacts = {}
       maxTokens: 1200,
       allowOverflow: true,
       thinking: false,
+      // 单行紧凑 JSON 缺少中文标点/换行，会被 looksDegenerate 误判成「凑字/没标点」并白白重试一次；
+      // 仅对未截断且可解析为 episode JSON 的响应跳过正文跑飞检测，非 JSON 跑飞仍保留重试。
+      isControlResponse: (text, finishReason) => finishReason !== 'length' && parseEpisode(text) !== null,
     });
     const parsed = parseEpisode(raw);
     if (!parsed) {

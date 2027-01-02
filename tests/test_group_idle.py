@@ -56,6 +56,41 @@ class GroupIdleTests(unittest.TestCase):
         cfg['groupIdle']['enabled']=False
         self.assertFalse(runtime_snapshot(cfg)['values']['GROUP_IDLE_ENABLED'])
 
+    def test_send_outcome_logs_distinguish_not_sent_uncertain_and_confirmed(self):
+        from send_attempt import operation_for_call
+        for label, mode, expected_log, expect_receipt in [
+            ('not_sent', 'not_sent', '群聊冷场开话题：发送失败（未发出）', False),
+            ('uncertain', 'uncertain', '群聊冷场开话题：发送结果未确认，本次不重发', False),
+            ('confirmed', 'confirmed', '群聊冷场开话题：发送已确认', True),
+        ]:
+            with self.subTest(label=label):
+                r, g, _row = self.fixture()
+                r.db.account = 'acct'
+                r.db.wxid = 'self'
+
+                def fake_send(*_args):
+                    op = operation_for_call()
+                    if mode == 'not_sent':
+                        op.record('not_sent', 'fixture_not_sent')
+                        return False
+                    op.reserve('fixture_send')
+                    if mode == 'uncertain':
+                        op.opaque('fixture_send', lambda: False)
+                        return True
+                    op.opaque('fixture_send', lambda: True, true_status='confirmed')
+                    return True
+
+                r.send_text.side_effect = fake_send
+                receipt_resp = Mock(json=Mock(return_value={'ok': True}))
+                prepare = Mock(json=Mock(return_value={
+                    'due': True, 'ticket': 'ticket', 'target': {'wxid': 'a@chatroom'}, 'text': 'test opener'
+                }))
+                claim = Mock(json=Mock(return_value={'allowed': True}))
+                g.LOCAL_HTTP.post.side_effect = [prepare, claim, receipt_resp]
+                group_idle.run_once(r, g)
+                self.assertIn(expected_log, [c.args[0] for c in g.log.call_args_list if c.args])
+                self.assertEqual(g.LOCAL_HTTP.post.call_count, 3 if expect_receipt else 2)
+
 
 if __name__ == '__main__':
     unittest.main()
