@@ -22,6 +22,7 @@ from __future__ import annotations
 import ctypes
 import os
 import subprocess
+import sys
 import threading
 import time
 from ctypes import wintypes
@@ -913,6 +914,30 @@ def _keep_visible(win: dict, log=None) -> None:
         pass
 
 
+def _enable_screen_reader(log=None) -> bool:
+    """延迟复用 bg_sender 的进程级读屏标志管理，避免双份状态与循环导入。"""
+    def say(msg):
+        if callable(log):
+            try:
+                log(f"UIA 自检：{msg}")
+            except Exception:
+                pass
+
+    try:
+        # 生产环境由 app/engine 按顶层 import bg_sender 加载，若直接走相对导入会再生成
+        # 第二份 _ScreenReader 和第二次 atexit 还原，退出时 LIFO 可能把读屏标志写回 1。
+        bg_sender = sys.modules.get("bg_sender") or sys.modules.get("bridge.bg_sender")
+        if bg_sender is None:
+            try:
+                import bg_sender
+            except ImportError:
+                from . import bg_sender
+        return bool(bg_sender.enable_screen_reader(log=say))
+    except Exception as e:                  # noqa: BLE001
+        say(f"SPI_SETSCREENREADER 开启异常：{e!r}")
+        return False
+
+
 def ensure(prefer_hwnd: int = 0, log=None, max_candidates: int = 6,
            settle: float = 1.2, *, strict: bool = False, wake: bool = True) -> dict:
     """确保 UIA 树可用。返回 {ok, reason, hwnd, pid, version, rva, tree}。
@@ -948,6 +973,9 @@ def ensure(prefer_hwnd: int = 0, log=None, max_candidates: int = 6,
         # 心跳/巡检只读状态，不能把微信窗口弹出来吓用户；真正发送时再唤醒。
         return {"ok": False, "reason": "asleep", "hwnd": hwnd, "pid": pid,
                 "version": version, "tree": state}
+
+    # 唤醒与写 gate RVA 之前先确保读屏标志开启，否则部分 4.2.x 版本不会重建控件树。
+    _enable_screen_reader(log=say)
 
     # 4.2 上最常见的情形：窗口缩在托盘里，UI 子树被销毁 → 先让它正常打开一次
     if restore_wechat(win, log=log):

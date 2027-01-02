@@ -27,6 +27,7 @@ from contextlib import contextmanager
 import json
 import os
 import re
+import sys
 import threading
 import time
 from ctypes import wintypes
@@ -92,6 +93,7 @@ __all__ = [
     "probe",
     "read_ui",
     "find_hwnd",
+    "enable_screen_reader",
     "shutdown",
     "encode_gbk",
     "norm_chat_name",
@@ -325,9 +327,13 @@ class _ScreenReader:
 
     @classmethod
     def _set(cls, value):
+        # 每次写入前清空旧错误，避免上次失败原因污染本次日志或状态。
+        cls._last_error = ""
         try:
+            # Win32 文档规定 SPI_SETSCREENREADER 通过 uiParam（第 2 参）传开关值，
+            # pvParam（第 3 参）须为 NULL；传反会导致实际写入 0、读回值恒为 0。
             ok = user32.SystemParametersInfoW(
-                SPI_SETSCREENREADER, 0, ctypes.c_void_p(1 if value else 0),
+                SPI_SETSCREENREADER, 1 if value else 0, None,
                 SPIF_UPDATEINIFILE | SPIF_SENDCHANGE,
             )
             if not ok:
@@ -336,12 +342,16 @@ class _ScreenReader:
             cls._last_error = repr(e)
             ok = False
         readback = ctypes.c_uint(0)
+        get_ok = False
         try:
-            user32.SystemParametersInfoW(SPI_GETSCREENREADER, 0,
-                                         ctypes.byref(readback), 0)
-        except Exception:
-            readback = ctypes.c_uint(0 if value else 1)
-        cls._verified = bool(ok and int(readback.value) == (1 if value else 0))
+            get_ok = bool(user32.SystemParametersInfoW(
+                SPI_GETSCREENREADER, 0, ctypes.byref(readback), 0))
+            if not get_ok and not cls._last_error:
+                cls._last_error = "读回失败（WinError %s）" % ctypes.get_last_error()
+        except Exception as e:                  # noqa: BLE001
+            if not cls._last_error:
+                cls._last_error = repr(e)
+        cls._verified = bool(ok and get_ok and int(readback.value) == (1 if value else 0))
         if not cls._verified and not cls._last_error:
             cls._last_error = "读回值=%s" % int(readback.value)
         return cls._verified
@@ -352,14 +362,18 @@ class _ScreenReader:
             if cls._on:
                 return cls._verified
             prev = ctypes.c_uint(0)
+            prev_ok = False
             try:
-                user32.SystemParametersInfoW(SPI_GETSCREENREADER, 0,
-                                             ctypes.byref(prev), 0)
+                prev_ok = bool(user32.SystemParametersInfoW(
+                    SPI_GETSCREENREADER, 0, ctypes.byref(prev), 0))
             except Exception:
-                prev = ctypes.c_uint(0)
-            cls._prev = int(prev.value)
-            cls._set(True)
-            cls._on = True
+                prev_ok = False
+            # 只有真正开启并读回核验通过时才置 _on，避免失败被永久缓存，
+            # 也避免退出 restore() 在未开启过的情况下误覆盖系统原有读屏设置。
+            # 若开启前原状态读取失败，则记为 None，退出时不盲目写回 0。
+            if cls._set(True):
+                cls._prev = int(prev.value) if prev_ok else None
+                cls._on = True
             return cls._verified
 
     @classmethod
@@ -367,7 +381,8 @@ class _ScreenReader:
         with cls._lock:
             if not cls._on:
                 return
-            cls._set(bool(cls._prev))
+            if cls._prev is not None:
+                cls._set(bool(cls._prev))
             cls._on = False
 
     @classmethod
@@ -382,6 +397,15 @@ class _ScreenReader:
         # 真正是否生效以「设定后立刻读回」的 _verified 为准。
 
         return bool(v.value)
+
+
+def enable_screen_reader(log=None):
+    """复用进程级 _ScreenReader 开启读屏标志，供 bg_sender 与 uia_boot 共用。"""
+    ok = _ScreenReader.enable()
+    if not ok and callable(log):
+        log("SPI_SETSCREENREADER 未生效（%s）"
+            % (_ScreenReader._last_error or "未知原因"))
+    return ok
 
 
 def find_hwnd():
@@ -463,10 +487,14 @@ def _wake_with_hotkey(hwnd, log=None):
     """调用 uia_boot 的 Ctrl+Alt+W 唤醒；导入失败不影响后续 SPI/gate 兜底。"""
     log = log or _noop
     try:
-        try:
-            from . import uia_boot as boot
-        except ImportError:
-            import uia_boot as boot
+        # 生产态 engine.py 可能按顶层或 bridge.uia_boot 加载，优先复用已有实例，
+        # 避免加载第二份 uia_boot 导致 _LAST_RESTORE 冷却锁分裂。
+        boot = sys.modules.get("uia_boot") or sys.modules.get("bridge.uia_boot")
+        if boot is None:
+            try:
+                import uia_boot as boot
+            except ImportError:
+                from . import uia_boot as boot
         return bool(boot.wake_by_hotkey(hwnd, log=log))
     except Exception as e:                  # noqa: BLE001
         log("后台通道：唤醒微信失败 %r" % (e,))
@@ -1565,6 +1593,18 @@ class _ForegroundWatch:
         if self.thread:
             self.thread.join(.1)
 
+    def restart(self):
+        # 合成热键唤醒会产生输入；先停采样，保留 changed，再按唤醒后状态重采。
+        self.close()
+        with self.lock:
+            self.stop.clear()
+            self.user_input = False
+            self.takeover = False
+            self.active_input = False
+            self.active_takeover = False
+            self._fg_since = None
+        self.start()
+
 
 def _recover_chat_page_after_activation(sender, info, watch, log=None):
     """Return to the chat tab without activating WeChat or disturbing new input.
@@ -1977,7 +2017,7 @@ _MODE_LOGGED = set()
 
 def _send_once(text, chat=None, hwnd=0, log=None, char_gap=0.04,
          strip_unencodable=True, verify=True, unhide=True, char_mode="auto",
-         *, allow_legacy_invoke=True):
+         *, allow_legacy_invoke=True, allow_wake=False):
     """一步发完：物化 → 切会话 → 伪焦点打字 → 点发送 → 回读确认。
 
     返回 `(ok, reason)`。`reason` 是稳定枚举：
@@ -2055,6 +2095,15 @@ def _send_once(text, chat=None, hwnd=0, log=None, char_gap=0.04,
             watch.ignore_pointer_only = True
             watch.start()
             info = _ensure_tree(hwnd, log=log, unhide=unhide, want_edit=bool(chat), wake=False)
+            if _watch_takeover(watch):
+                return False, "foreground_changed"
+            if allow_wake and len(info["nodes"]) <= 1 and not user32.IsIconic(hwnd):
+                # 先走静默物化（SW_SHOWNOACTIVATE + SPI_SETSCREENREADER + gate 脉冲），
+                # 确认仍为 1 节点真冻结空壳且无人接管时，才临时暂停采样并用热键唤醒，
+                # 既守住默认零焦点体验，也避免把合成热键误判为用户接管。
+                watch.close()
+                info = _ensure_tree(hwnd, log=log, unhide=False, want_edit=bool(chat), wake=True)
+                watch.restart()
             if _watch_takeover(watch):
                 return False, "foreground_changed"
             if user32.IsIconic(hwnd):
@@ -2363,7 +2412,7 @@ def _send_once(text, chat=None, hwnd=0, log=None, char_gap=0.04,
 
 def send(text, chat=None, hwnd=0, log=None, char_gap=0.04,
          strip_unencodable=True, verify=True, unhide=True, char_mode="auto",
-         *, allow_legacy_invoke=True):
+         *, allow_legacy_invoke=True, allow_wake=False):
     """Compatible tuple entry; share the caller's logical preparation budget."""
     try:
         from send_attempt import logical_operation, SendPreparationStopped
@@ -2374,7 +2423,7 @@ def send(text, chat=None, hwnd=0, log=None, char_gap=0.04,
             return False, 'error:SendPreparationStopped'
         try:
             outcome = _send_once(text, chat, hwnd, log, char_gap, strip_unencodable, verify, unhide, char_mode,
-                                 allow_legacy_invoke=allow_legacy_invoke)
+                                 allow_legacy_invoke=allow_legacy_invoke, allow_wake=allow_wake)
         except SendPreparationStopped:
             return False, 'error:SendPreparationStopped'
         ok, reason = outcome

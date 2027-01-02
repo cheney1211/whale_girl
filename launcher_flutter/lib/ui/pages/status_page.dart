@@ -19,6 +19,13 @@ String formatRecentMessageTime(Object? raw) {
   return '${date.hour.toString().padLeft(2, '0')}:${date.minute.toString().padLeft(2, '0')}';
 }
 
+// 与桥接 Python 侧 int(last_ts * 1000) 保持一致的向零截断，避免 1ms 差异经 stableJitter 算出两套 gap。
+int careLastTsToMillis(Object? raw) {
+  if (raw is! num || !raw.isFinite) return 0;
+  final millis = raw * 1000;
+  return millis.isFinite ? millis.truncate() : 0;
+}
+
 class StatusPage extends StatefulWidget {
   const StatusPage({super.key, required this.controller});
   final LauncherAppController controller;
@@ -69,9 +76,7 @@ class _StatusPageState extends State<StatusPage> {
       final day =
           '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
       final count = state['day'] == day ? state['count'] ?? 0 : 0;
-      final last = state['lastTs'] is num
-          ? ((state['lastTs'] as num) * 1000).round()
-          : 0;
+      final last = careLastTsToMillis(state['lastTs']);
       final result =
           await c.api.get('/api/care/due?last=$last&sentToday=$count');
       if (!result.ok) return;

@@ -76,7 +76,14 @@ def run_once(runtime, G):
         ok = runtime.send_text(text,name,chat)
         confirmed = (ok is True and bound and attempt.effect_started and attempt.result is not previous
                      and bind_runtime_identity(attempt,runtime,chat) and attempt.result.status == 'confirmed')
-    G.log('群聊冷场开话题：发送%s' % ('已确认' if confirmed else '结果未确认，本次不重发'))
+        uncertain = bool(attempt.effect_started or getattr(attempt.result, 'status', '') == 'uncertain')
+    # 明确未发出与结果未确认须分开打印，避免把未发送故障误读为「可能已送达」。
+    if confirmed:
+        G.log('群聊冷场开话题：发送已确认')
+    elif ok is False and not uncertain:
+        G.log('群聊冷场开话题：发送失败（未发出）')
+    else:
+        G.log('群聊冷场开话题：发送结果未确认，本次不重发')
     if confirmed:
         receipt={'id':'group-idle:'+str(ticket),'chat':chat,'text':text,'group':True}
         for retry in range(3):

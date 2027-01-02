@@ -56,6 +56,7 @@ import hashlib
 import logging
 import os
 import re
+import sys
 import threading
 import time
 
@@ -143,6 +144,67 @@ def _dll_module_cached(owner, pid, ttl: float = _DLL_TTL):
         mod = None
     _DLL_CACHE[pid] = (now, mod)
     return mod
+
+
+def _uia_tree_ready(hwnd: int) -> bool:
+    """复用已加载的 uia_boot 检查控件树是否真物化，避免双模块实例。"""
+    try:
+        uia_boot = sys.modules.get("uia_boot") or sys.modules.get("bridge.uia_boot")
+        if uia_boot is None:
+            try:
+                import uia_boot
+            except ImportError:
+                from .. import uia_boot
+    except Exception:                            # noqa: BLE001
+        return True
+    try:
+        return uia_boot.tree_state(hwnd, timeout=0.6) == "ok"
+    except Exception:                            # noqa: BLE001
+        return False
+
+
+def _patch_gui_get_uia(ud) -> None:
+    """拦截 WeChatGUI._get_uia() 只看根类名 mmui::MainWindow 的空壳假就绪。"""
+    try:
+        from wechatauto import guia
+    except Exception:                            # noqa: BLE001
+        return
+    gui_cls = getattr(guia, "WeChatGUI", None)
+    if gui_cls is None or not hasattr(gui_cls, "_get_uia"):
+        return
+    if getattr(gui_cls, "_whale_uia_guard", False):
+        return
+    orig_get_uia = gui_cls._get_uia
+    aux_classes = tuple(getattr(ud, "CHAT_WINDOW_CLASSES", ())) + tuple(
+        getattr(ud, "HISTORY_WINDOW_CLASSES", ()))
+
+    def _get_uia_verified(self, refresh=False, _orig=orig_get_uia, _aux=aux_classes):
+        uia = _orig(self, refresh=refresh)
+        if uia is None:
+            return None
+        win = getattr(uia, "_win", None)
+        try:
+            win_cls = str(getattr(win, "ClassName", "") or "") if win is not None else ""
+        except Exception:                        # noqa: BLE001
+            win_cls = ""
+        if win_cls and win_cls in _aux:
+            return uia
+        hwnd = int(getattr(uia, "hwnd", 0)
+                   or getattr(win, "NativeWindowHandle", 0)
+                   or getattr(self, "main_hwnd", 0) or 0)
+        if hwnd and not _uia_tree_ready(hwnd):
+            # 微信 4.2 的空壳主窗类名本身就是 mmui::MainWindow，上游仅靠类名会把
+            # 1 节点空壳误判为已就绪，导致后续连续空搜与心跳误报 uia=true。
+            log.warning("uia_compat: _get_uia 返回的 hwnd=%s 控件树仍为空壳，拒绝假就绪", hwnd)
+            self._uia = None
+            self._uia_tried = False
+            # 清掉上游 30 秒重检节流，确保窗口切到前台或恢复后 refresh=False 也能立即复检。
+            self._uia_check_ts = 0.0
+            return None
+        return uia
+
+    gui_cls._get_uia = _get_uia_verified
+    gui_cls._whale_uia_guard = True
 
 
 def apply(verbose: bool = True) -> bool:
@@ -796,6 +858,7 @@ def apply(verbose: bool = True) -> bool:
     # 方便单独测「这句话该点哪一行」，不碰任何窗口
     cls._row_score = staticmethod(_row_score)
     cls._name_tokens = staticmethod(_name_tokens)
+    _patch_gui_get_uia(ud)
     cls._whale_compat = True
     _APPLIED = True
     if verbose:

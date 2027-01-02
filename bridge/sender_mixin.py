@@ -65,13 +65,15 @@ class SenderMixin:
         else:
             keys = [chat_display_name]
         t0 = clock()
+        unhide = G.BG_SEND.get('unhide', True)
         try:
             ok, why = bg_sender.send(text, chat=keys, hwnd=hwnd, log=G.log,
                                      char_gap=G.BG_SEND.get('charGap', 0.04),
                                      strip_unencodable=G.BG_SEND.get('strip', True),
-                                     verify=G.BG_SEND.get('verify', True), unhide=G.BG_SEND.get('unhide', True),
+                                     verify=G.BG_SEND.get('verify', True), unhide=unhide,
                                      char_mode=G.BG_SEND.get('charMode') or 'auto',
-                                     allow_legacy_invoke=not allow_foreground)
+                                     allow_legacy_invoke=not allow_foreground,
+                                     allow_wake=bool(allow_foreground and unhide))
         except Exception as e:
             ok, why = (False, 'exception:' + type(e).__name__)
             G.log_warn('后台通道异常：', repr(e))
@@ -156,7 +158,8 @@ class SenderMixin:
         try:
             with self.gui_lock:
                 fresh = self.gui._get_uia() if self.gui is not None else None
-            if fresh is not None:
+            # self.gui 存在且正常返回 None 代表控件树已退化或被校验拦截，必须清掉旧缓存。
+            if self.gui is not None:
                 u = fresh
             self.UIA_CACHE['u'] = u
         except Exception:
@@ -815,6 +818,13 @@ class SenderMixin:
             t_start = G.time.time()
             allow_mark_dead = True
             foreground_fallback = False
+
+            def _stopped_result():
+                if operation.result.reason == 'preparation_budget_exhausted':
+                    G.log_warn('发送准备步骤预算已耗尽（steps=%d/%d），跳过后续兜底：%s'
+                               % (operation.steps, operation.max_steps, display))
+                return operation.result.handled
+
             if G.BACKGROUND_SEND and G.BG_SEND.get('enabled', True):
                 G.SEND_STATE['start'] = G.time.time()
                 try:
@@ -849,7 +859,7 @@ class SenderMixin:
                 if foreground_fallback:
                     G.log('[delivery] stage=foreground result=prepare reason=%s' % operation.result.reason)
             if not operation.can_continue():
-                return operation.result.handled
+                return _stopped_result()
             with self.gui_lock:
                 if self.gui is None:
                     G.log('初始化微信窗口驱动…（会抢一下焦点，约 5~10 秒）')
@@ -883,7 +893,7 @@ class SenderMixin:
                     return True
                 G.log('UIA 准备未完成：', type(e).__name__)
             if not operation.can_continue():
-                return operation.result.handled
+                return _stopped_result()
             if operation.reserve('recovery'):
                 if self.recover_uia('发送失败'):
                     try:
@@ -905,7 +915,7 @@ class SenderMixin:
                             return True
                         G.log('重新激活后仍未准备好：', type(e).__name__)
             if not operation.can_continue():
-                return operation.result.handled
+                return _stopped_result()
             if not foreground_fallback and operation.reserve('foreground_preparation'):
                 try:
                     # The previous attempts are proved pre-input failures.
@@ -926,7 +936,7 @@ class SenderMixin:
                         return True
                     G.log('前台准备未完成，尚未输入：', type(e).__name__)
             if not operation.can_continue():
-                return operation.result.handled
+                return _stopped_result()
             if uia_available:
                 G.log('UIA 发不出去，跳过 OCR 兜底：', display)
             else:
@@ -943,7 +953,7 @@ class SenderMixin:
                     G.log_error('会话核对没通过，这条不发（%s）：%s' % (display, e))
                     return False
             if not operation.can_continue():
-                return operation.result.handled
+                return _stopped_result()
             if not uia_available:
                 G.SEND_STATE['start'] = G.time.time()
                 try:

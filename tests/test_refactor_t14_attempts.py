@@ -696,7 +696,10 @@ class CareReceiptTests(SafeFixture):
                 with self.assertRaises(StopCare):
                     run(runtime)
         runtime.send_text.assert_called_once_with('fixture text', 'fixture-room', 'fixture-peer')
-        self.assertEqual(len(saved), 1)
+        if mode == 'not_sent':
+            self.assertEqual(saved, [])
+        else:
+            self.assertEqual(len(saved), 1)
         return runtime, uia, payload_effect, receipt_calls, saved
 
     def test_actual_opaque_uncertain_is_handled_once_without_success_receipt(self):
@@ -718,7 +721,178 @@ class CareReceiptTests(SafeFixture):
         _runtime, _uia, effect, receipts, saved = self.care('not_sent')
         effect.assert_not_called()
         self.assertEqual(receipts, [])
-        self.assertEqual(saved[0]['count'], 0)
+        self.assertEqual(saved, [])
+
+    def test_full_fallback_chain_reaches_keyboard_and_ocr_without_truncation(self):
+        attempts = importlib.import_module('send_attempt')
+        runtime, g, uia, methods = self.runtime(background=True)
+        g.KEYBOARD_FALLBACK = True
+        self.bg.send.return_value = (False, 'tree_not_ready')
+        uia.current_chat.return_value = 'fixture-other'
+        uia.open_chat.return_value = False
+        called = []
+
+        def fake_keyboard(*_args):
+            op = attempts.operation_for_call()
+            if not op.reserve('keyboard'):
+                return False
+            called.append('keyboard')
+            op.record('not_sent', 'keyboard_unavailable')
+            return False
+
+        runtime.keyboard_send = Mock(side_effect=fake_keyboard)
+        # 完整走完 background→uia→uia_reopen→recovery→uia_recovery→foreground_preparation，
+        # 仍应能继续进入 keyboard_send 且在 uia_available=True 时打印跳过 OCR 日志。
+        self.assertFalse(methods['send_text'](runtime, 'fixture text', 'fixture-room', 'fixture-peer'))
+        self.assertEqual(called, ['keyboard'])
+        self.assertTrue(any('跳过 OCR 兜底' in str(c) for c in g.log.call_args_list))
+
+        # 当 uia_available=False（例如空壳被拒绝）且 keyboard 未发出时，应能继续进入 OCR 分支。
+        called.clear()
+        g.log.reset_mock()
+        runtime.gui._get_uia.return_value = None
+        runtime.recover_uia.return_value = False
+        runtime.new_window_driver = Mock(side_effect=lambda: called.append('ocr') or runtime.gui)
+        self.assertFalse(methods['send_text'](runtime, 'fixture text', 'fixture-room', 'fixture-peer'))
+        self.assertEqual(called, ['keyboard', 'ocr'])
+
+    def test_exhausted_preparation_budget_logs_warning_instead_of_silent_exit(self):
+        attempts = importlib.import_module('send_attempt')
+        runtime, g, uia, methods = self.runtime(background=True)
+        g.KEYBOARD_FALLBACK = True
+        runtime.keyboard_send = Mock()
+        self.bg.send.return_value = (False, 'tree_not_ready')
+        uia.current_chat.return_value = 'fixture-other'
+        uia.open_chat.return_value = False
+        with attempts.logical_operation(10) as op:
+            op.max_steps = 2
+            self.assertFalse(methods['send_text'](runtime, 'fixture text', 'fixture-room', 'fixture-peer'))
+        runtime.keyboard_send.assert_not_called()
+        self.assertTrue(any('步骤预算已耗尽' in str(c) for c in g.log_warn.call_args_list))
+
+    def test_care_watch_defers_budget_clock_until_send_lock_acquired(self):
+        import json as _json
+        import threading
+        import time as _time
+        attempts = importlib.import_module('send_attempt')
+        runtime, g, _uia, _methods = self.runtime(background=False)
+        runtime.send_lock = threading.Lock()
+        runtime.db = SimpleNamespace(account='fixture-account', wxid='fixture-self')
+        runtime.bot_url, runtime.token = 'fixture://kernel/webhook', 'fixture-token'
+        runtime.foreground_is_fullscreen = Mock(return_value=False)
+        mono = [100.0]
+        g.time = SimpleNamespace(time=lambda: self.wall[0], monotonic=lambda: mono[0],
+                                 strftime=lambda _: 'fixture-day', sleep=Mock())
+        g.json, g.CARE_ENABLED, g.CARE_QUIET_MIN = _json, True, 0
+        g.safe_text = lambda _: 'fixture-text'
+        entered = threading.Event()
+        release = threading.Event()
+        observed = {}
+
+        def holder():
+            with runtime.send_lock:
+                entered.set()
+                release.wait(2.0)
+
+        def fake_send_text(text, name, username):
+            with runtime.send_lock, attempts.logical_operation(len(text)) as op:
+                observed['started'] = op.started
+                observed['expired'] = op.expired()
+                observed['remaining'] = op.budget - (op.clock() - op.started)
+                op.reserve('care_test')
+                op.opaque('care_test', lambda: True, true_status='submitted')
+                return True
+
+        runtime.send_text = Mock(side_effect=fake_send_text)
+        sleeps = [0]
+
+        class StopCare(Exception):
+            pass
+
+        def sleep(seconds):
+            if seconds == 60:
+                sleeps[0] += 1
+                if sleeps[0] > 1:
+                    raise StopCare()
+
+        g.time.sleep = sleep
+        g.LOCAL_HTTP = SimpleNamespace(get=Mock(side_effect=[
+            SimpleNamespace(json=lambda: {'due': True, 'target': {'wxid': 'fixture-peer', 'name': 'fixture-room'}}),
+            SimpleNamespace(json=lambda: {'text': 'fixture text'})]), post=Mock())
+        saved = []
+        writer = SimpleNamespace(atomic_write_json=lambda _path, state: saved.append(state))
+        run = load('bridge/loop_mixin.py', 'care_watch', {'G': g})
+        t_holder = threading.Thread(target=holder, daemon=True)
+        t_holder.start()
+        self.assertTrue(entered.wait(1.0))
+
+        def advance_and_release():
+            _time.sleep(0.05)
+            mono[0] += 35.0
+            release.set()
+
+        t_rel = threading.Thread(target=advance_and_release, daemon=True)
+        t_rel.start()
+        with patch.object(attempts.time, 'monotonic', side_effect=lambda: mono[0]), \
+                patch.dict(sys.modules, {'runtime_json': writer}):
+            with self.assertRaises(StopCare):
+                run(runtime)
+        t_holder.join(1.0)
+        t_rel.join(1.0)
+        self.assertFalse(t_holder.is_alive())
+        # 等锁消耗的 35 秒不应吃掉 40 秒发送预算
+        self.assertEqual(observed['started'], 135.0)
+        self.assertFalse(observed['expired'])
+        self.assertEqual(observed['remaining'], 40.0)
+        self.assertEqual(saved[0]['count'], 1)
+
+    def test_care_watch_not_sent_keeps_last_ts_and_backs_off_without_polling_llm(self):
+        import json as _json
+        attempts = importlib.import_module('send_attempt')
+        runtime, g, _uia, _methods = self.runtime(background=False)
+        runtime.db = SimpleNamespace(account='fixture-account', wxid='fixture-self')
+        runtime.bot_url, runtime.token = 'fixture://kernel/webhook', 'fixture-token'
+        runtime.foreground_is_fullscreen = Mock(return_value=False)
+        mono = [100.0]
+        sleeps = [0]
+
+        class StopCare(Exception):
+            pass
+
+        def sleep(seconds):
+            if seconds == 60:
+                sleeps[0] += 1
+                if sleeps[0] > 1:
+                    mono[0] += 60.0 if sleeps[0] <= 3 else 300.0
+                if sleeps[0] > 4:
+                    raise StopCare()
+
+        g.time = SimpleNamespace(time=lambda: self.wall[0], monotonic=lambda: mono[0],
+                                 strftime=lambda _: 'fixture-day', sleep=sleep)
+        g.json, g.CARE_ENABLED, g.CARE_QUIET_MIN = _json, True, 0
+        g.safe_text = lambda _: 'fixture-text'
+        get = Mock(side_effect=[
+            SimpleNamespace(json=lambda: {'due': True, 'target': {'wxid': 'fixture-peer', 'name': 'fixture-room'}}),
+            SimpleNamespace(json=lambda: {'text': 'fixture text'}),
+            SimpleNamespace(json=lambda: {'due': False, 'reason': 'out_of_window'}),
+        ])
+        g.LOCAL_HTTP = SimpleNamespace(get=get, post=Mock())
+
+        def not_sent(*_args):
+            attempts.operation_for_call().record('not_sent', 'fixture_not_sent')
+            return False
+
+        runtime.send_text = Mock(side_effect=not_sent)
+        saved = []
+        writer = SimpleNamespace(atomic_write_json=lambda _path, state: saved.append(state))
+        run = load('bridge/loop_mixin.py', 'care_watch', {'G': g})
+        with patch.dict(sys.modules, {'runtime_json': writer}):
+            with self.assertRaises(StopCare):
+                run(runtime)
+        self.assertEqual(saved, [])
+        # 第 1 轮调用 due+care，第 2/3 轮（+60s/+120s）被退避拦住，第 4 轮（+420s）恢复轮询 due
+        self.assertEqual(get.call_count, 3)
+        self.assertEqual(runtime.send_text.call_count, 1)
 
     def test_submitted_without_confirmation_is_not_success_receipt(self):
         _runtime, _uia, effect, receipts, saved = self.care('submitted')

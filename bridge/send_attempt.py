@@ -43,9 +43,13 @@ def elapsed_budget(text_len=0, budget=0):
 
 
 class SendOperation:
-    def __init__(self, text_len=0, *, budget=0, max_steps=6, clock=None, cancelled=None):
+    # 完整回退链最坏会走到 background→uia/reopen→recovery→uia_recovery/reopen→
+    # foreground_preparation→uia_foreground/reopen→keyboard→ocr 共 11 步；上限留为 12
+    # 既避免截断键盘/OCR 兜底，也保留防死循环硬边界。
+    def __init__(self, text_len=0, *, budget=0, max_steps=12, clock=None, cancelled=None, defer_clock=False):
         self.clock = clock or time.monotonic
         self.started = self.clock()
+        self._clock_deferred = bool(defer_clock)
         self.budget = elapsed_budget(text_len, budget)
         self.max_steps = max(0, int(max_steps))
         self.steps = 0
@@ -74,7 +78,15 @@ class SendOperation:
             self.known_chats = known_chats
             return True
 
+    def _activate_clock(self):
+        # care_watch 需在外层保留 operation 以便校验回执，但等 send_lock 期间不应消耗发送预算。
+        if self._clock_deferred:
+            self.started = self.clock()
+            self._clock_deferred = False
+
     def expired(self):
+        if self._clock_deferred:
+            return False
         return self.clock() - self.started >= self.budget
 
     def record(self, status, reason):
@@ -106,6 +118,7 @@ class SendOperation:
 
     def reserve(self, stage):
         with self._completion_lock:
+            self._activate_clock()
             if not self.can_continue():
                 return False
             if self.steps >= self.max_steps:
@@ -120,6 +133,7 @@ class SendOperation:
 
     def begin_effect(self, stage):
         with self._completion_lock:
+            self._activate_clock()
             if not self.can_continue() or not self._ticket:
                 return False
             self._ticket = False
@@ -201,14 +215,15 @@ def prepared_adapter(operation, stage, callback):
 
 
 @contextmanager
-def logical_operation(text_len=0, *, budget=0):
+def logical_operation(text_len=0, *, budget=0, defer_clock=False):
     previous = getattr(_LOCAL, 'operation', None)
     if previous is not None:
         if not previous.effect_started and previous.steps == 0:
+            previous._activate_clock()
             previous.budget = max(previous.budget, elapsed_budget(text_len, budget))
         yield previous
         return
-    operation = SendOperation(text_len, budget=budget)
+    operation = SendOperation(text_len, budget=budget, defer_clock=defer_clock)
     _LOCAL.operation = operation
     _LOCAL.last_result = operation.result
     try:

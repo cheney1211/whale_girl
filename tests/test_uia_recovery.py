@@ -94,6 +94,114 @@ class RecoveryTests(unittest.TestCase):
             self.assertTrue(Driver().ensure_chat_page())
             navigate.assert_not_called()
 
+    def test_compat_rejects_shell_driver_from_gui_get_uia(self):
+        class Driver:
+            _win = SimpleNamespace(ClassName='mmui::MainWindow', NativeWindowHandle=133136)
+            hwnd = 133136
+            open_chat = Mock()
+
+        class FakeGUI:
+            main_hwnd = 133136
+            _uia = None
+            _uia_tried = False
+            _uia_check_ts = 0.0
+
+            def _get_uia(self, refresh=False):
+                now = 1000.0
+                if not refresh and now - self._uia_check_ts < 30.0:
+                    return self._uia
+                self._uia_check_ts = now
+                self._uia = Driver()
+                self._uia_tried = True
+                return self._uia
+
+        package = SimpleNamespace(
+            uia_driver=SimpleNamespace(
+                WeChatUIA=Driver, _title_is_main=Mock(),
+                CHAT_WINDOW_CLASSES=('mmui::ChatSingleWindow',),
+                HISTORY_WINDOW_CLASSES=('mmui::HistoryWindow',),
+            ),
+            guia=SimpleNamespace(WeChatGUI=FakeGUI),
+        )
+        guia_mod = package.guia
+        with patch.dict(sys.modules, {
+                    'wechatauto': package,
+                    'wechatauto.guia': guia_mod,
+                    'uia_boot': boot,
+                    'bridge.uia_boot': boot,
+                }), \
+                patch.object(uia_compat, '_APPLIED', False), \
+                patch.object(boot, 'tree_state', side_effect=['shell', 'ok']) as state:
+            self.assertTrue(uia_compat.apply(verbose=False))
+            gui = FakeGUI()
+            # 1 节点空壳虽然顶层类名是 mmui::MainWindow，但必须拒绝假就绪并清节流时间戳
+            self.assertIsNone(gui._get_uia())
+            self.assertIsNone(gui._uia)
+            self.assertFalse(gui._uia_tried)
+            self.assertEqual(gui._uia_check_ts, 0.0)
+            # 控件树恢复健康后，即使 refresh=False 也不得被 30 秒节流锁死
+            self.assertIsInstance(gui._get_uia(refresh=False), Driver)
+            # 独立聊天窗不要求主窗 TREE_MARKERS，不应误杀
+            Driver._win = SimpleNamespace(ClassName='mmui::ChatSingleWindow', NativeWindowHandle=999)
+            self.assertIsInstance(gui._get_uia(refresh=True), Driver)
+            self.assertEqual(state.call_count, 2)
+
+    def test_uia_send_clears_stale_cache_when_get_uia_returns_none(self):
+        stale = Mock(hwnd=133136)
+        stale.current_chat.return_value = '其他会话'
+        stale.open_chat.return_value = False
+        stale.back_to_chat_tab.return_value = False
+        env = dict(
+            G=SimpleNamespace(BACKGROUND_SEND=False, ChatIdentityError=RuntimeError, DraftDirtyError=ValueError),
+            account_send_allowed=Mock(return_value=True),
+            wechat_window_alive=Mock(return_value=True),
+            gui_lock=nullcontext(),
+            gui=SimpleNamespace(_get_uia=Mock(return_value=None)),
+            UIA_CACHE={'u': stale},
+            aliases_for=Mock(return_value=['主人']),
+            open_cache={},
+        )
+        # sender_mixin 按 bridge/ 顶层导入 send_attempt，测试须复用同一模块才能观测到 op.result。
+        bridge_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'bridge')
+        if bridge_dir not in sys.path:
+            sys.path.insert(0, bridge_dir)
+        from send_attempt import logical_operation
+        uia_send = load_function('uia_send', env)
+        with logical_operation(4) as op:
+            self.assertFalse(uia_send('你好', '主人', 'peer'))
+            self.assertEqual(op.result.reason, 'uia_unavailable')
+        self.assertIsNone(env['UIA_CACHE']['u'])
+        stale.open_chat.assert_not_called()
+
+    def test_bg_send_enables_allow_wake_only_when_fallback_and_unhide_enabled(self):
+        from bridge.send_attempt import logical_operation
+        for fallback, unhide, expected_wake in [
+            (True, True, True),
+            (False, True, False),
+            (True, False, False),
+        ]:
+            with self.subTest(fallback=fallback, unhide=unhide):
+                fake_bg = SimpleNamespace(
+                    configure=Mock(),
+                    send=Mock(return_value=(False, 'tree_not_ready')),
+                )
+                env = dict(
+                    G=SimpleNamespace(
+                        BG_SEND={'enabled': True, 'fallback': fallback, 'unhide': unhide},
+                        ROOT='.', os=os, log=Mock(), log_warn=Mock(), log_throttled=Mock(),
+                        safe_name=lambda x: x, time=SimpleNamespace(monotonic=lambda: 0.0, time=lambda: 0.0),
+                        ChatIdentityError=RuntimeError, DraftDirtyError=ValueError,
+                    ),
+                    BG_STATS={'disabled': False, 'residueHwnd': 0, 'cooldownUntil': 0.0,
+                              'tried': 0, 'last': '', 'lastAt': 0.0, 'ok': 0, 'treeFails': 0},
+                    _bg_hwnd=Mock(return_value=133136),
+                    aliases_for=Mock(return_value=['主人']),
+                )
+                bg_send = load_function('bg_send', env)
+                with patch.dict(sys.modules, {'bg_sender': fake_bg}), logical_operation(4):
+                    bg_send('你好', '主人', 'peer')
+                self.assertEqual(fake_bg.send.call_args.kwargs['allow_wake'], expected_wake)
+
     def test_recovery_requires_materialized_driver(self):
         uia = SimpleNamespace(hwnd=123, is_materialized=Mock(return_value=True))
         probe = Mock(side_effect=['shell', 'ok'])
@@ -323,18 +431,22 @@ class RecoveryTests(unittest.TestCase):
         win = dict(hwnd=123, pid=456, version='4.2.0.9')
         with patch.object(boot, 'pick_window', return_value=win), \
                 patch.object(boot, 'tree_state', return_value='shell'), \
+                patch.object(boot, '_enable_screen_reader') as enable_sr, \
                 patch.object(boot, 'restore_wechat') as restore:
             res = boot.ensure(wake=False)
             self.assertEqual(res['reason'], 'asleep')
+            enable_sr.assert_not_called()
             restore.assert_not_called()
 
     def test_ensure_pulses_gate_when_byte_is_already_one(self):
         win = dict(hwnd=123, pid=456, version='4.2.0.9', dll=r'C:\Weixin.dll', base=0x140000000)
+        order = []
         writes = []
         with patch.object(boot, 'pick_window', return_value=win), \
                 patch.object(boot, 'tree_state', side_effect=['shell', 'ok']), \
-                patch.object(boot, 'restore_wechat', return_value=False), \
-                patch.object(boot, '_open_process', return_value=(999, 0)), \
+                patch.object(boot, '_enable_screen_reader', side_effect=lambda log=None: order.append('spi') or True) as enable_sr, \
+                patch.object(boot, 'restore_wechat', side_effect=lambda *_a, **_kw: order.append('restore') or False), \
+                patch.object(boot, '_open_process', side_effect=lambda _pid: order.append('open') or (999, 0)), \
                 patch.object(boot, 'candidate_rvas', return_value=[0xB4F7C08]), \
                 patch.object(boot, '_read_byte', return_value=1), \
                 patch.object(boot, '_write_byte', side_effect=lambda _h, _a, value: writes.append(value) or True), \
@@ -343,6 +455,38 @@ class RecoveryTests(unittest.TestCase):
             res = boot.ensure(settle=0.1)
         self.assertEqual(res['reason'], 'activated')
         self.assertEqual(writes, [0, 1])
+        enable_sr.assert_called_once()
+        self.assertEqual(order, ['spi', 'restore', 'open'])
+
+    def test_ensure_skips_screen_reader_when_tree_is_already_ok(self):
+        win = dict(hwnd=123, pid=456, version='4.2.0.9')
+        with patch.object(boot, 'pick_window', return_value=win), \
+                patch.object(boot, 'tree_state', return_value='ok'), \
+                patch.object(boot, '_enable_screen_reader') as enable_sr:
+            res = boot.ensure()
+        self.assertEqual(res['reason'], 'already')
+        enable_sr.assert_not_called()
+
+    def test_uia_boot_enable_screen_reader_reuses_bg_sender(self):
+        from bridge import bg_sender
+        logs = []
+        # 仅加载 bridge.bg_sender（未存在顶层 bg_sender）时应直接复用包内模块
+        with patch.dict(sys.modules, {'bridge.bg_sender': bg_sender}):
+            sys.modules.pop('bg_sender', None)
+            with patch.object(bg_sender, 'enable_screen_reader', return_value=True) as helper:
+                self.assertTrue(boot._enable_screen_reader(log=logs.append))
+        helper.assert_called_once()
+
+    def test_uia_boot_prefers_top_level_bg_sender_over_package_copy(self):
+        top_bg = SimpleNamespace(enable_screen_reader=Mock(return_value=True))
+        pkg_bg = SimpleNamespace(enable_screen_reader=Mock(return_value=False))
+        # 模拟生产态：engine 用 from bridge import uia_boot 加载（__package__ == 'bridge'），
+        # 但 app/engine 早已按顶层 import bg_sender 注册 sys.modules['bg_sender']。
+        with patch.object(boot, '__package__', 'bridge'), \
+                patch.dict(sys.modules, {'bg_sender': top_bg, 'bridge.bg_sender': pkg_bg}):
+            self.assertTrue(boot._enable_screen_reader())
+        top_bg.enable_screen_reader.assert_called_once()
+        pkg_bg.enable_screen_reader.assert_not_called()
 
     def test_stray_login_window_filter_keeps_wide_or_tall_main_windows(self):
         windows = [
