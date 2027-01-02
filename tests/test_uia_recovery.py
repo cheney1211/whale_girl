@@ -323,18 +323,22 @@ class RecoveryTests(unittest.TestCase):
         win = dict(hwnd=123, pid=456, version='4.2.0.9')
         with patch.object(boot, 'pick_window', return_value=win), \
                 patch.object(boot, 'tree_state', return_value='shell'), \
+                patch.object(boot, '_enable_screen_reader') as enable_sr, \
                 patch.object(boot, 'restore_wechat') as restore:
             res = boot.ensure(wake=False)
             self.assertEqual(res['reason'], 'asleep')
+            enable_sr.assert_not_called()
             restore.assert_not_called()
 
     def test_ensure_pulses_gate_when_byte_is_already_one(self):
         win = dict(hwnd=123, pid=456, version='4.2.0.9', dll=r'C:\Weixin.dll', base=0x140000000)
+        order = []
         writes = []
         with patch.object(boot, 'pick_window', return_value=win), \
                 patch.object(boot, 'tree_state', side_effect=['shell', 'ok']), \
-                patch.object(boot, 'restore_wechat', return_value=False), \
-                patch.object(boot, '_open_process', return_value=(999, 0)), \
+                patch.object(boot, '_enable_screen_reader', side_effect=lambda log=None: order.append('spi') or True) as enable_sr, \
+                patch.object(boot, 'restore_wechat', side_effect=lambda *_a, **_kw: order.append('restore') or False), \
+                patch.object(boot, '_open_process', side_effect=lambda _pid: order.append('open') or (999, 0)), \
                 patch.object(boot, 'candidate_rvas', return_value=[0xB4F7C08]), \
                 patch.object(boot, '_read_byte', return_value=1), \
                 patch.object(boot, '_write_byte', side_effect=lambda _h, _a, value: writes.append(value) or True), \
@@ -343,6 +347,38 @@ class RecoveryTests(unittest.TestCase):
             res = boot.ensure(settle=0.1)
         self.assertEqual(res['reason'], 'activated')
         self.assertEqual(writes, [0, 1])
+        enable_sr.assert_called_once()
+        self.assertEqual(order, ['spi', 'restore', 'open'])
+
+    def test_ensure_skips_screen_reader_when_tree_is_already_ok(self):
+        win = dict(hwnd=123, pid=456, version='4.2.0.9')
+        with patch.object(boot, 'pick_window', return_value=win), \
+                patch.object(boot, 'tree_state', return_value='ok'), \
+                patch.object(boot, '_enable_screen_reader') as enable_sr:
+            res = boot.ensure()
+        self.assertEqual(res['reason'], 'already')
+        enable_sr.assert_not_called()
+
+    def test_uia_boot_enable_screen_reader_reuses_bg_sender(self):
+        from bridge import bg_sender
+        logs = []
+        # 仅加载 bridge.bg_sender（未存在顶层 bg_sender）时应直接复用包内模块
+        with patch.dict(sys.modules, {'bridge.bg_sender': bg_sender}):
+            sys.modules.pop('bg_sender', None)
+            with patch.object(bg_sender, 'enable_screen_reader', return_value=True) as helper:
+                self.assertTrue(boot._enable_screen_reader(log=logs.append))
+        helper.assert_called_once()
+
+    def test_uia_boot_prefers_top_level_bg_sender_over_package_copy(self):
+        top_bg = SimpleNamespace(enable_screen_reader=Mock(return_value=True))
+        pkg_bg = SimpleNamespace(enable_screen_reader=Mock(return_value=False))
+        # 模拟生产态：engine 用 from bridge import uia_boot 加载（__package__ == 'bridge'），
+        # 但 app/engine 早已按顶层 import bg_sender 注册 sys.modules['bg_sender']。
+        with patch.object(boot, '__package__', 'bridge'), \
+                patch.dict(sys.modules, {'bg_sender': top_bg, 'bridge.bg_sender': pkg_bg}):
+            self.assertTrue(boot._enable_screen_reader())
+        top_bg.enable_screen_reader.assert_called_once()
+        pkg_bg.enable_screen_reader.assert_not_called()
 
     def test_stray_login_window_filter_keeps_wide_or_tall_main_windows(self):
         windows = [

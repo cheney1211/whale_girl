@@ -1065,20 +1065,162 @@ class InputChannelTests(unittest.TestCase):
 
     def test_screen_reader_write_checks_flags_and_readback(self):
         calls = []
+        state = {'value': 0, 'set_ok': True, 'get_ok': True, 'last_error': 0}
 
-        def spi(action, _ui, param, flags):
-            calls.append((action, param.value if hasattr(param, 'value') else param, flags))
+        def spi(action, ui, param, flags):
+            calls.append((action, ui, param.value if hasattr(param, 'value') else param, flags))
+            if action == bg.SPI_SETSCREENREADER:
+                if state['set_ok']:
+                    # Win32 SPI_SETSCREENREADER 通过 uiParam 生效，pvParam 应为 NULL
+                    state['value'] = 1 if ui else 0
+                return state['set_ok']
             if action == bg.SPI_GETSCREENREADER:
-                ctypes.cast(param, ctypes.POINTER(ctypes.c_uint))[0] = 1
-            return True
+                if not state['get_ok']:
+                    return False
+                ctypes.cast(param, ctypes.POINTER(ctypes.c_uint))[0] = state['value']
+                return True
+            return False
+
+        with patch.object(bg.user32, 'SystemParametersInfoW', side_effect=spi), \
+                patch.object(bg.ctypes, 'get_last_error', side_effect=lambda: state['last_error']), \
+                patch.object(bg._ScreenReader, '_on', False), \
+                patch.object(bg._ScreenReader, '_prev', 0), \
+                patch.object(bg._ScreenReader, '_verified', False), \
+                patch.object(bg._ScreenReader, '_last_error', 'stale error'):
+            self.assertTrue(bg._ScreenReader._set(True))
+            self.assertEqual(bg._ScreenReader._last_error, '')
+            set_call = [c for c in calls if c[0] == bg.SPI_SETSCREENREADER][-1]
+            self.assertEqual(set_call[1], 1)
+            self.assertIsNone(set_call[2])
+            self.assertEqual(set_call[3], bg.SPIF_UPDATEINIFILE | bg.SPIF_SENDCHANGE)
+
+            # _set(False) 同样通过 uiParam=0, pvParam=None 还原
+            self.assertTrue(bg._ScreenReader._set(False))
+            off_call = [c for c in calls if c[0] == bg.SPI_SETSCREENREADER][-1]
+            self.assertEqual(off_call[1], 0)
+            self.assertIsNone(off_call[2])
+            self.assertEqual(off_call[3], bg.SPIF_UPDATEINIFILE | bg.SPIF_SENDCHANGE)
+
+            # SPI_GETSCREENREADER 返回 False 时不可把未核验的读回当成成功
+            state['get_ok'] = False
+            self.assertFalse(bg._ScreenReader._set(True))
+            self.assertTrue(bg._ScreenReader._last_error)
+
+    def test_screen_reader_enable_retries_after_failure_and_skips_restore(self):
+        calls = []
+        state = {'value': 0, 'allow_write': False}
+
+        def spi(action, ui, param, flags):
+            calls.append((action, ui, param.value if hasattr(param, 'value') else param, flags))
+            if action == bg.SPI_SETSCREENREADER:
+                if state['allow_write']:
+                    state['value'] = 1 if ui else 0
+                return True
+            if action == bg.SPI_GETSCREENREADER:
+                ctypes.cast(param, ctypes.POINTER(ctypes.c_uint))[0] = state['value']
+                return True
+            return False
 
         with patch.object(bg.user32, 'SystemParametersInfoW', side_effect=spi), \
                 patch.object(bg._ScreenReader, '_on', False), \
-                patch.object(bg._ScreenReader, '_verified', False):
-            self.assertTrue(bg._ScreenReader._set(True))
-        set_call = [c for c in calls if c[0] == bg.SPI_SETSCREENREADER][0]
-        self.assertEqual(set_call[2], bg.SPIF_UPDATEINIFILE | bg.SPIF_SENDCHANGE)
-        self.assertEqual(set_call[1], 1)
+                patch.object(bg._ScreenReader, '_prev', 0), \
+                patch.object(bg._ScreenReader, '_verified', False), \
+                patch.object(bg._ScreenReader, '_last_error', ''):
+            # 第一次开启失败（读回仍为 0）：不置 _on，restore 不写回系统参数
+            self.assertFalse(bg._ScreenReader.enable())
+            self.assertFalse(bg._ScreenReader._on)
+            self.assertEqual(bg._ScreenReader._last_error, '读回值=0')
+            calls.clear()
+            bg._ScreenReader.restore()
+            self.assertEqual(calls, [])
+
+            # 第二次允许生效后应重新尝试而非永久复用失败缓存
+            state['allow_write'] = True
+            self.assertTrue(bg._ScreenReader.enable())
+            self.assertTrue(bg._ScreenReader._on)
+            self.assertEqual(bg._ScreenReader._last_error, '')
+            set_calls = [c for c in calls if c[0] == bg.SPI_SETSCREENREADER]
+            self.assertEqual(len(set_calls), 1)
+            self.assertEqual(set_calls[0][1], 1)
+            self.assertIsNone(set_calls[0][2])
+
+            # 成功开启后再调用 enable 复用缓存；restore 按 _prev=0 还原
+            calls.clear()
+            self.assertTrue(bg._ScreenReader.enable())
+            self.assertEqual(calls, [])
+            bg._ScreenReader.restore()
+            self.assertFalse(bg._ScreenReader._on)
+            self.assertEqual(state['value'], 0)
+            off_calls = [c for c in calls if c[0] == bg.SPI_SETSCREENREADER]
+            self.assertEqual(len(off_calls), 1)
+            self.assertEqual(off_calls[0][1], 0)
+            self.assertIsNone(off_calls[0][2])
+
+    def test_screen_reader_restore_preserves_existing_enabled_state(self):
+        state = {'value': 1}
+        calls = []
+
+        def spi(action, ui, param, _flags):
+            calls.append((action, ui))
+            if action == bg.SPI_SETSCREENREADER:
+                state['value'] = 1 if ui else 0
+                return True
+            if action == bg.SPI_GETSCREENREADER:
+                ctypes.cast(param, ctypes.POINTER(ctypes.c_uint))[0] = state['value']
+                return True
+            return False
+
+        with patch.object(bg.user32, 'SystemParametersInfoW', side_effect=spi), \
+                patch.object(bg._ScreenReader, '_on', False), \
+                patch.object(bg._ScreenReader, '_prev', 0), \
+                patch.object(bg._ScreenReader, '_verified', False), \
+                patch.object(bg._ScreenReader, '_last_error', ''):
+            self.assertTrue(bg._ScreenReader.enable())
+            self.assertEqual(bg._ScreenReader._prev, 1)
+            bg._ScreenReader.restore()
+            self.assertEqual(state['value'], 1)
+            self.assertEqual([c for c in calls if c[0] == bg.SPI_SETSCREENREADER][-1][1], 1)
+
+    def test_enable_screen_reader_helper_delegates_to_screen_reader(self):
+        logs = []
+        self.assertIn('enable_screen_reader', bg.__all__)
+        with patch.object(bg._ScreenReader, 'enable', return_value=False) as enable, \
+                patch.object(bg._ScreenReader, '_last_error', '读回值=0'):
+            self.assertFalse(bg.enable_screen_reader(log=logs.append))
+        enable.assert_called_once_with()
+        self.assertTrue(any('SPI_SETSCREENREADER 未生效（读回值=0）' in line for line in logs))
+
+    def test_screen_reader_unknown_prev_skips_restore_write(self):
+        calls = []
+        state = {'value': 1, 'get_count': 0}
+
+        def spi(action, ui, param, _flags):
+            calls.append((action, ui))
+            if action == bg.SPI_SETSCREENREADER:
+                state['value'] = 1 if ui else 0
+                return True
+            if action == bg.SPI_GETSCREENREADER:
+                state['get_count'] += 1
+                # 第 1 次读取原状态失败，第 2 次 _set(True) 读回校验成功
+                if state['get_count'] == 1:
+                    return False
+                ctypes.cast(param, ctypes.POINTER(ctypes.c_uint))[0] = state['value']
+                return True
+            return False
+
+        with patch.object(bg.user32, 'SystemParametersInfoW', side_effect=spi), \
+                patch.object(bg._ScreenReader, '_on', False), \
+                patch.object(bg._ScreenReader, '_prev', 0), \
+                patch.object(bg._ScreenReader, '_verified', False), \
+                patch.object(bg._ScreenReader, '_last_error', ''):
+            self.assertTrue(bg._ScreenReader.enable())
+            self.assertTrue(bg._ScreenReader._on)
+            self.assertIsNone(bg._ScreenReader._prev)
+            calls.clear()
+            bg._ScreenReader.restore()
+            self.assertFalse(bg._ScreenReader._on)
+            # 原状态未知时退出不得盲目写回 0，避免误关用户已有读屏软件
+            self.assertEqual([c for c in calls if c[0] == bg.SPI_SETSCREENREADER], [])
 
 
     def test_type_text_logs_background_wm_char_separately_from_setvalue_failure(self):

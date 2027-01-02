@@ -92,6 +92,7 @@ __all__ = [
     "probe",
     "read_ui",
     "find_hwnd",
+    "enable_screen_reader",
     "shutdown",
     "encode_gbk",
     "norm_chat_name",
@@ -325,9 +326,13 @@ class _ScreenReader:
 
     @classmethod
     def _set(cls, value):
+        # 每次写入前清空旧错误，避免上次失败原因污染本次日志或状态。
+        cls._last_error = ""
         try:
+            # Win32 文档规定 SPI_SETSCREENREADER 通过 uiParam（第 2 参）传开关值，
+            # pvParam（第 3 参）须为 NULL；传反会导致实际写入 0、读回值恒为 0。
             ok = user32.SystemParametersInfoW(
-                SPI_SETSCREENREADER, 0, ctypes.c_void_p(1 if value else 0),
+                SPI_SETSCREENREADER, 1 if value else 0, None,
                 SPIF_UPDATEINIFILE | SPIF_SENDCHANGE,
             )
             if not ok:
@@ -336,12 +341,16 @@ class _ScreenReader:
             cls._last_error = repr(e)
             ok = False
         readback = ctypes.c_uint(0)
+        get_ok = False
         try:
-            user32.SystemParametersInfoW(SPI_GETSCREENREADER, 0,
-                                         ctypes.byref(readback), 0)
-        except Exception:
-            readback = ctypes.c_uint(0 if value else 1)
-        cls._verified = bool(ok and int(readback.value) == (1 if value else 0))
+            get_ok = bool(user32.SystemParametersInfoW(
+                SPI_GETSCREENREADER, 0, ctypes.byref(readback), 0))
+            if not get_ok and not cls._last_error:
+                cls._last_error = "读回失败（WinError %s）" % ctypes.get_last_error()
+        except Exception as e:                  # noqa: BLE001
+            if not cls._last_error:
+                cls._last_error = repr(e)
+        cls._verified = bool(ok and get_ok and int(readback.value) == (1 if value else 0))
         if not cls._verified and not cls._last_error:
             cls._last_error = "读回值=%s" % int(readback.value)
         return cls._verified
@@ -352,14 +361,18 @@ class _ScreenReader:
             if cls._on:
                 return cls._verified
             prev = ctypes.c_uint(0)
+            prev_ok = False
             try:
-                user32.SystemParametersInfoW(SPI_GETSCREENREADER, 0,
-                                             ctypes.byref(prev), 0)
+                prev_ok = bool(user32.SystemParametersInfoW(
+                    SPI_GETSCREENREADER, 0, ctypes.byref(prev), 0))
             except Exception:
-                prev = ctypes.c_uint(0)
-            cls._prev = int(prev.value)
-            cls._set(True)
-            cls._on = True
+                prev_ok = False
+            # 只有真正开启并读回核验通过时才置 _on，避免失败被永久缓存，
+            # 也避免退出 restore() 在未开启过的情况下误覆盖系统原有读屏设置。
+            # 若开启前原状态读取失败，则记为 None，退出时不盲目写回 0。
+            if cls._set(True):
+                cls._prev = int(prev.value) if prev_ok else None
+                cls._on = True
             return cls._verified
 
     @classmethod
@@ -367,7 +380,8 @@ class _ScreenReader:
         with cls._lock:
             if not cls._on:
                 return
-            cls._set(bool(cls._prev))
+            if cls._prev is not None:
+                cls._set(bool(cls._prev))
             cls._on = False
 
     @classmethod
@@ -382,6 +396,15 @@ class _ScreenReader:
         # 真正是否生效以「设定后立刻读回」的 _verified 为准。
 
         return bool(v.value)
+
+
+def enable_screen_reader(log=None):
+    """复用进程级 _ScreenReader 开启读屏标志，供 bg_sender 与 uia_boot 共用。"""
+    ok = _ScreenReader.enable()
+    if not ok and callable(log):
+        log("SPI_SETSCREENREADER 未生效（%s）"
+            % (_ScreenReader._last_error or "未知原因"))
+    return ok
 
 
 def find_hwnd():
