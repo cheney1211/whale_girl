@@ -1,34 +1,34 @@
 {
-  "latest": "4.10.2",
-  "released_at": "2026-12-31T15:26:11Z",
+  "latest": "4.10.3",
+  "released_at": "2027-01-02T04:00:58Z",
   "force_after_hours": 12,
   "force": false,
   "force_from": null,
   "force_versions": [],
   "kill_below": null,
-  "message": "鲸鲸 4.10.2 已发布：下载安装包覆盖安装即可，data 与 config.json 不受影响。",
-  "manifest_version": 33,
+  "message": "鲸鲸 4.10.3 已发布：下载安装包覆盖安装即可，data 与 config.json 不受影响。",
+  "manifest_version": 34,
   "channel": "stable",
   "update_warning": "",
   "update_warning_version": "",
   "platform": "windows",
   "runtime_id": "cf1d2d1631417b5a05e2958b2af810ed6acbff55d27955f23ed398666f3fa218",
-  "tag": "windows-v4.10.2",
+  "tag": "windows-v4.10.3",
   "packages": {
     "full": {
-      "name": "whale-girl-4.10.2-setup.exe",
-      "bytes": 85911658,
-      "sha256": "6680be79899cfffe8e6b4d161b887ec1584188f037dee6329f35369e14bbcd45"
+      "name": "whale-girl-4.10.3-setup.exe",
+      "bytes": 85909703,
+      "sha256": "7d91a7a7ae157e88960a4dac2b0ac858b15e920ccbf9f54333d83e8f2b314a4d"
     },
     "slim": {
-      "name": "whale-girl-4.10.2-slim.exe",
-      "bytes": 37094390,
-      "sha256": "5ba36c50b686be1f507cc35745781e8137609312d65789022e12cc68a2cf130d"
+      "name": "whale-girl-4.10.3-slim.exe",
+      "bytes": 37093153,
+      "sha256": "e2d30fbc4b29611a20ac06fac2607a0396b97afa696d669ac3b6f54e031d59b7"
     }
   },
   "epoch": 1,
-  "brand_latest": "4.10.2",
-  "target": "4.10.2",
-  "release_notes": "- 修复后台发完字偶发卡输入框\n- 补齐发送暂停时的具体原因提示",
-  "release_details": "### 修复\n\n- 修复微信 4.2.x 后台通道写完正文后、回读校验或提交前复核瞬间控件树塌缩/重建导致 `edit` 或会话名暂不可读时，直接误判为 `chat_mismatch` 并将已写正文留在输入框卡死后续回复的问题：现在区分「明确切到其他会话」与「控件树塌缩/瞬态重建」，在窗口未最小化且未被用户接管时先重试并静默补物化一次（`unhide=False, wake=False`），恢复且正文吻合后继续提交，无法恢复时按 `input_dirty` 安全暂停并记录节点数。\n- 补齐后台通道打字后各处静默 `input_dirty` 返回路径的脱敏诊断日志（区分打字中断、窗口最小化、用户接管、提交前读不到输入框与正文变化），便于排查发送暂停的具体原因。\n\n### 安装说明\n\n精简升级包（文件名含 `-slim`）仅供启动器内检查更新时使用；手动下载、首次安装、迁移或修复请使用完整安装包。"
+  "brand_latest": "4.10.3",
+  "target": "4.10.3",
+  "release_notes": "- 修复空壳窗口致消息发不出\n- 恢复系统无障碍树预热开启\n- 修复发信兜底被提前跳过\n- 修复主动搭话失败误入冷却\n- 减少记忆整理时的多余重试",
+  "release_details": "### 修复\n\n- 修复微信桥接 `SPI_SETSCREENREADER` 系统调用参数位置写反及失败后永久缓存 `_on=True` 的问题，并在 `uia_boot.ensure()` 唤醒窗口与写 gate 字节前先开启系统读屏标志；统一复用顶层 `bg_sender` 模块单例，读取原系统状态失败时跳过退出回写，避免误改用户原有设置。\n- 修复微信 4.2.x 窗口可见但控件树仍为 1 节点空壳时无法恢复发送的问题：默认保持先零焦点静默物化，仅在静默物化后仍为空壳、窗口未最小化且允许前台回退（`fallbackToForeground=True` 且 `unhide=True`）时才暂停前台监测并执行受控热键唤醒（禁止前台回退时严格零焦点）；同时在 `WeChatGUI._get_uia()` 拦截空壳驱动假就绪并清空 30 秒节流时间戳 `_uia_check_ts` 与陈旧驱动缓存。\n- 修复 `send_text` 默认 `max_steps=6` 在完整回退链途中提前耗尽预算、静默跳过键盘/OCR 兜底及跳过日志的问题：默认上限调至 `12` 并在预算耗尽时记录告警；修复主动搭话 `care_watch` 在等锁期间提前消耗 40 秒发送预算（`defer_clock=True` 延迟至真正进入发信步骤后开始计时，不引入 `send_lock` 重入死锁），且明确未发出时不再覆写 `lastTs` 或增加当日计数，改为 5 分钟内存短退避防止重复调用模型。\n- 修复记忆 `episode` 抽取返回的超长单行紧凑合法 JSON 因缺少中文标点/换行被 `looksDegenerate` 误判跑飞并白白重试一次的问题：向 `llm.complete` 传入 `isControlResponse` 回调，仅对未截断且可解析为 episode JSON 的输出跳过正文跑飞检测，截断与非 JSON 跑飞仍保留重试保护。\n- 统一 Flutter 启动器状态页 `careLastTsToMillis` 与微信桥接 `loop_mixin.py` 对 `lastTs` 转毫秒的截断语义（`.round()` → `.truncate()`），避免相差 1 毫秒导致 `stableJitter` 算出两套间隔；将群聊冷场开话题日志明确拆分为「发送已确认」「发送失败（未发出）」「发送结果未确认，本次不重发」。\n\n### 安装说明\n\n精简升级包（文件名含 `-slim`）仅供启动器内检查更新时使用；手动下载、首次安装、迁移或修复请使用完整安装包。"
 }
