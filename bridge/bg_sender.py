@@ -27,6 +27,7 @@ from contextlib import contextmanager
 import json
 import os
 import re
+import sys
 import threading
 import time
 from ctypes import wintypes
@@ -486,10 +487,14 @@ def _wake_with_hotkey(hwnd, log=None):
     """调用 uia_boot 的 Ctrl+Alt+W 唤醒；导入失败不影响后续 SPI/gate 兜底。"""
     log = log or _noop
     try:
-        try:
-            from . import uia_boot as boot
-        except ImportError:
-            import uia_boot as boot
+        # 生产态 engine.py 可能按顶层或 bridge.uia_boot 加载，优先复用已有实例，
+        # 避免加载第二份 uia_boot 导致 _LAST_RESTORE 冷却锁分裂。
+        boot = sys.modules.get("uia_boot") or sys.modules.get("bridge.uia_boot")
+        if boot is None:
+            try:
+                import uia_boot as boot
+            except ImportError:
+                from . import uia_boot as boot
         return bool(boot.wake_by_hotkey(hwnd, log=log))
     except Exception as e:                  # noqa: BLE001
         log("后台通道：唤醒微信失败 %r" % (e,))
@@ -1588,6 +1593,18 @@ class _ForegroundWatch:
         if self.thread:
             self.thread.join(.1)
 
+    def restart(self):
+        # 合成热键唤醒会产生输入；先停采样，保留 changed，再按唤醒后状态重采。
+        self.close()
+        with self.lock:
+            self.stop.clear()
+            self.user_input = False
+            self.takeover = False
+            self.active_input = False
+            self.active_takeover = False
+            self._fg_since = None
+        self.start()
+
 
 def _recover_chat_page_after_activation(sender, info, watch, log=None):
     """Return to the chat tab without activating WeChat or disturbing new input.
@@ -2000,7 +2017,7 @@ _MODE_LOGGED = set()
 
 def _send_once(text, chat=None, hwnd=0, log=None, char_gap=0.04,
          strip_unencodable=True, verify=True, unhide=True, char_mode="auto",
-         *, allow_legacy_invoke=True):
+         *, allow_legacy_invoke=True, allow_wake=False):
     """一步发完：物化 → 切会话 → 伪焦点打字 → 点发送 → 回读确认。
 
     返回 `(ok, reason)`。`reason` 是稳定枚举：
@@ -2078,6 +2095,15 @@ def _send_once(text, chat=None, hwnd=0, log=None, char_gap=0.04,
             watch.ignore_pointer_only = True
             watch.start()
             info = _ensure_tree(hwnd, log=log, unhide=unhide, want_edit=bool(chat), wake=False)
+            if _watch_takeover(watch):
+                return False, "foreground_changed"
+            if allow_wake and len(info["nodes"]) <= 1 and not user32.IsIconic(hwnd):
+                # 先走静默物化（SW_SHOWNOACTIVATE + SPI_SETSCREENREADER + gate 脉冲），
+                # 确认仍为 1 节点真冻结空壳且无人接管时，才临时暂停采样并用热键唤醒，
+                # 既守住默认零焦点体验，也避免把合成热键误判为用户接管。
+                watch.close()
+                info = _ensure_tree(hwnd, log=log, unhide=False, want_edit=bool(chat), wake=True)
+                watch.restart()
             if _watch_takeover(watch):
                 return False, "foreground_changed"
             if user32.IsIconic(hwnd):
@@ -2386,7 +2412,7 @@ def _send_once(text, chat=None, hwnd=0, log=None, char_gap=0.04,
 
 def send(text, chat=None, hwnd=0, log=None, char_gap=0.04,
          strip_unencodable=True, verify=True, unhide=True, char_mode="auto",
-         *, allow_legacy_invoke=True):
+         *, allow_legacy_invoke=True, allow_wake=False):
     """Compatible tuple entry; share the caller's logical preparation budget."""
     try:
         from send_attempt import logical_operation, SendPreparationStopped
@@ -2397,7 +2423,7 @@ def send(text, chat=None, hwnd=0, log=None, char_gap=0.04,
             return False, 'error:SendPreparationStopped'
         try:
             outcome = _send_once(text, chat, hwnd, log, char_gap, strip_unencodable, verify, unhide, char_mode,
-                                 allow_legacy_invoke=allow_legacy_invoke)
+                                 allow_legacy_invoke=allow_legacy_invoke, allow_wake=allow_wake)
         except SendPreparationStopped:
             return False, 'error:SendPreparationStopped'
         ok, reason = outcome

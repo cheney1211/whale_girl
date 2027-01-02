@@ -1222,6 +1222,96 @@ class InputChannelTests(unittest.TestCase):
             # 原状态未知时退出不得盲目写回 0，避免误关用户已有读屏软件
             self.assertEqual([c for c in calls if c[0] == bg.SPI_SETSCREENREADER], [])
 
+    def test_shell_tree_controlled_wake_respects_allow_wake_and_watch_order(self):
+        shell = dict(nodes=[1], edit=None, value=None, send_xy=None, chat=None, rows=[], tabs=[])
+        healthy = dict(nodes=[1] * 200, edit=object(), value='', send_xy=(1, 2),
+                       chat='测试群', rows=[], tabs=[])
+        for label, ensure_results, allow_wake, takeover, expect_wakes, expect_events, expect_reason in [
+            ('silent_success_no_wake', [healthy], True, False, [False], ['watch', 'ensure:False'], 'chat_not_found'),
+            ('shell_allow_wake', [shell, shell], True, False, [False, True],
+             ['watch', 'ensure:False', 'close', 'ensure:True', 'restart'], 'tree_not_ready'),
+            ('shell_takeover_skips_wake', [shell], True, True, [False],
+             ['watch', 'ensure:False'], 'foreground_changed'),
+            ('shell_no_wake', [shell], False, False, [False],
+             ['watch', 'ensure:False'], 'tree_not_ready'),
+        ]:
+            with self.subTest(label=label):
+                events = []
+                wakes = []
+                it = iter(ensure_results)
+                watch = SimpleNamespace(
+                    ignore_pointer_only=False,
+                    minimize_on_exit=True,
+                    changed=False,
+                    user_takeover=takeover,
+                    active_user_takeover=takeover,
+                    start=lambda: events.append('watch'),
+                    close=lambda: events.append('close'),
+                    restart=lambda: events.append('restart'),
+                )
+
+                def fake_ensure(hwnd, log=None, unhide=True, want_edit=False, wake=True):
+                    events.append(f'ensure:{wake}')
+                    wakes.append(wake)
+                    return next(it)
+
+                class FakeRestore:
+                    def __enter__(self):
+                        return watch
+
+                    def __exit__(self, *args):
+                        return False
+
+                with patch.object(bg, '_WriteGuard', return_value=nullcontext()), \
+                        patch.object(bg, '_restore_minimized', return_value=FakeRestore()), \
+                        patch.object(bg, '_running_wechat_version', return_value=(4, 2, 1, 57)), \
+                        patch.object(bg, 'read_ui', return_value=shell), \
+                        patch.object(bg, '_ensure_tree', side_effect=fake_ensure), \
+                        patch.object(bg, 'open_chat', return_value=False), \
+                        patch.object(bg.user32, 'IsIconic', return_value=False), \
+                        patch.object(bg.user32, 'IsWindowVisible', return_value=True):
+                    ok, reason = bg.send('你好', chat=['测试群'], hwnd=4242, unhide=True,
+                                         allow_legacy_invoke=not allow_wake, allow_wake=allow_wake)
+                self.assertEqual((ok, reason), (False, expect_reason))
+                self.assertEqual(wakes, expect_wakes)
+                self.assertEqual(events, expect_events)
+
+    def test_foreground_watch_restart_preserves_changed_and_resamples_input(self):
+        tick = {'val': 10}
+        fg = {'val': 100}
+        with patch.object(bg, '_last_input_tick', side_effect=lambda: tick['val']), \
+                patch.object(bg, '_foreground_hwnd', side_effect=lambda: fg['val']), \
+                patch.object(bg, '_cursor_pos', return_value=(1, 1)):
+            watch = bg._ForegroundWatch(4242)
+            watch.start()
+            watch.changed = True
+            watch.user_input = True
+            watch.takeover = True
+            watch.active_input = True
+            watch.active_takeover = True
+            # 模拟热键唤醒产生输入并切到微信前台
+            tick['val'] = 25
+            fg['val'] = 4242
+            watch.restart()
+            try:
+                self.assertFalse(watch.stop.is_set())
+                self.assertTrue(watch.changed)
+                self.assertEqual(watch.started_input, 25)
+                self.assertFalse(watch.user_input)
+                self.assertFalse(watch.takeover)
+                self.assertFalse(watch.active_input)
+                self.assertFalse(watch.active_takeover)
+            finally:
+                watch.close()
+
+    def test_wake_with_hotkey_prefers_top_level_uia_boot(self):
+        top_boot = SimpleNamespace(wake_by_hotkey=Mock(return_value=True))
+        pkg_boot = SimpleNamespace(wake_by_hotkey=Mock(return_value=False))
+        with patch.dict(sys.modules, {'uia_boot': top_boot, 'bridge.uia_boot': pkg_boot}):
+            self.assertTrue(bg._wake_with_hotkey(4242))
+        top_boot.wake_by_hotkey.assert_called_once()
+        pkg_boot.wake_by_hotkey.assert_not_called()
+
 
     def test_type_text_logs_background_wm_char_separately_from_setvalue_failure(self):
         sender = SimpleNamespace(hwnd=4242, type_text=Mock(return_value=(True, [])))

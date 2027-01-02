@@ -65,13 +65,15 @@ class SenderMixin:
         else:
             keys = [chat_display_name]
         t0 = clock()
+        unhide = G.BG_SEND.get('unhide', True)
         try:
             ok, why = bg_sender.send(text, chat=keys, hwnd=hwnd, log=G.log,
                                      char_gap=G.BG_SEND.get('charGap', 0.04),
                                      strip_unencodable=G.BG_SEND.get('strip', True),
-                                     verify=G.BG_SEND.get('verify', True), unhide=G.BG_SEND.get('unhide', True),
+                                     verify=G.BG_SEND.get('verify', True), unhide=unhide,
                                      char_mode=G.BG_SEND.get('charMode') or 'auto',
-                                     allow_legacy_invoke=not allow_foreground)
+                                     allow_legacy_invoke=not allow_foreground,
+                                     allow_wake=bool(allow_foreground and unhide))
         except Exception as e:
             ok, why = (False, 'exception:' + type(e).__name__)
             G.log_warn('后台通道异常：', repr(e))
@@ -156,7 +158,8 @@ class SenderMixin:
         try:
             with self.gui_lock:
                 fresh = self.gui._get_uia() if self.gui is not None else None
-            if fresh is not None:
+            # self.gui 存在且正常返回 None 代表控件树已退化或被校验拦截，必须清掉旧缓存。
+            if self.gui is not None:
                 u = fresh
             self.UIA_CACHE['u'] = u
         except Exception:
